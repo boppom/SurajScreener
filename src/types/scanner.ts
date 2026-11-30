@@ -1,0 +1,660 @@
+export type ScanMode = 'bullish' | 'bearish';
+export type UniverseId = 'all_nse_fno' | 'nifty50_fno' | 'bank_fin_fno' | 'custom';
+export type CandleSlot = 'latest' | '09:15' | '10:15' | '11:15' | '12:15' | '13:15' | '14:15' | '15:15';
+
+export interface OhlcvBar {
+  ts: number;
+  date?: string;
+  hhmm?: string;
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  sma: number | null;
+  rsi: number | null;
+}
+
+export interface FibonacciPivots {
+  pp: number;
+  r1: number;
+  r2: number;
+  r3: number;
+  s1: number;
+  s2: number;
+  s3: number;
+}
+
+export interface SectorRankItem {
+  symbol: string;
+  name: string;
+  close: number;
+  changePct: number;
+  rank: number;
+}
+
+export interface SectorSummary {
+  topGainers: SectorRankItem[];
+  topLosers: SectorRankItem[];
+  allSectors: Array<Omit<SectorRankItem, 'rank'>>;
+}
+
+export interface SectorConfirmation {
+  indexName: string;
+  changePct: number | null;
+  confirmed: boolean;
+  status: 'TOP_GAINER' | 'TOP_LOSER' | 'NEUTRAL';
+  rank: number | null;
+  label: string;
+}
+
+export interface TimeframeSnapshot {
+  close: number;
+  sma: number;
+  rsi: number;
+  refExtreme: number;
+  bars: OhlcvBar[];
+}
+
+export interface RuleCheckResult {
+  passed: boolean;
+  actual: number;
+  target: number;
+  op: '>' | '<';
+}
+
+export interface ScannedStock {
+  symbol: string;
+  displaySymbol: string;
+  sector: string;
+  mode: ScanMode;
+  lastPrice: number;
+  prevClose: number;
+  changePct: number;
+  volume: number;
+  lastBarTime: string;
+  pivots: FibonacciPivots;
+  entryPlan?: EntryOptionPlan;
+  daily: TimeframeSnapshot;
+  hourly: TimeframeSnapshot;
+  ruleResults: Record<string, RuleCheckResult>;
+  passedRulesCount: number;
+  totalEnabledRules: number;
+  allPassed: boolean;
+  sectorConfirmation: SectorConfirmation;
+}
+
+export interface RuleMeta {
+  id: string;
+  timeframe: 'Daily' | '1 Hour';
+  expression: string;
+  shortLabel: string;
+}
+
+export interface ScanResponse {
+  scannedAt: string;
+  mode: ScanMode;
+  candleSlot: CandleSlot;
+  lastCandleTime: string;
+  marketStatus?: 'LIVE' | 'CLOSED';
+  lastTradingDate?: string;
+  lastTradingBarTime?: string;
+  universeId: string;
+  universeLabel: string;
+  matchedCount: number;
+  durationMs: number;
+  enabledRules: Record<string, boolean>;
+  rulesMeta: RuleMeta[];
+  sectorSummary: SectorSummary;
+  results: ScannedStock[];
+}
+
+export interface IntradayBar {
+  ts: number;
+  date: string;
+  hhmm: string;
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  vwap: number;
+  vwapAngleDeg: number;
+}
+
+export interface OptionTarget {
+  label: string;
+  price: number;
+  distancePct?: number;
+}
+
+export interface EntryOptionPlan {
+  entrySpotValue: number;
+  vwapEntry: number;
+  pivotEntryName: string;
+  pivotEntryPrice: number;
+  pivotDistancePct: number;
+  vwapPivotNear?: boolean;
+  supportRoleLabel?: string;
+  entryZoneLow?: number;
+  entryZoneHigh?: number;
+  strikeStep: number;
+  lotSize: number;
+  atmStrike: number;
+  nextAtmCeStrike: number;
+  nextAtmPeStrike: number;
+  itmCeStrike: number;
+  itmPeStrike: number;
+  recommendedContract: string;
+  firstTarget: OptionTarget;
+  targets: OptionTarget[];
+}
+
+export type OptionChartKey = 'ce_next' | 'pe_next' | 'ce_atm' | 'pe_atm';
+
+export interface OptionFibTarget {
+  step: number;
+  label: string;
+  price: number;
+  distancePct: number;
+  profitPerLot: number;
+  tslLabel: string;
+  tslPrice: number;
+  hit: boolean;
+}
+
+export interface OptionActiveTsl {
+  price: number;
+  label: string;
+  stage: number;
+  reason: string;
+}
+
+export interface OptionContractChart {
+  key: OptionChartKey;
+  contract: string;
+  strike: number;
+  optionType: 'CE' | 'PE';
+  strikeLabel: string;
+  lotSize: number;
+  expiryDate?: string;
+  expiryLabel?: string;
+  expiryMonth?: string;
+  dteDays?: number;
+  rolledToNextExpiry?: boolean;
+  priceSource?: string;
+  impliedVolPct?: number;
+  deltaApprox: number;
+  firstCandleLow: number;
+  firstCandleHigh?: number;
+  entryPremium: number;
+  vwapEntry?: number;
+  currentPremium: number;
+  currentVwap: number;
+  target1Premium: number;
+  spotSlPremium: number;
+  capitalPerLot: number;
+  stopLossValuePerLot: number;
+  targetProfitPerLot: number;
+  pivots?: FibonacciPivots;
+  pivotsBasis?: string;
+  supportPivot?: {
+    label: string;
+    price: number;
+    distancePct: number;
+  };
+  entryZoneLow?: number;
+  entryZoneHigh?: number;
+  targets?: OptionFibTarget[];
+  activeTsl?: OptionActiveTsl;
+  touched1015Vwap: boolean;
+  touchedCurrentVwap: boolean;
+  signalSlot?: string;
+  nextWaitSlot?: string | null;
+  vwapHitAt?: string | null;
+  vwapLastHitAt?: string | null;
+  vwapHitTimes?: string[];
+  triggerSource?: string | null;
+  angle1015Deg: number;
+  angleCurrentDeg: number;
+  bars: IntradayBar[];
+}
+
+export interface IntradaySetupResponse {
+  symbol: string;
+  displaySymbol: string;
+  sector: string;
+  mode: ScanMode;
+  signalSlot?: string;
+  nextWaitSlot?: string | null;
+  timeframe: '1H';
+  sessionDate: string;
+  marketStatus?: 'LIVE' | 'CLOSED';
+  lastTradingDate?: string;
+  lastTradingBarTime?: string;
+  spotClose: number;
+  currentVwap: number;
+  hvPct?: number;
+  expiry?: {
+    expiryDate: string;
+    expiryLabel: string;
+    expiryMonth: string;
+    dteDays: number;
+    rolledToNextExpiry: boolean;
+    cycle: string;
+  };
+  entryPlan: EntryOptionPlan;
+  optionCharts?: Record<OptionChartKey, OptionContractChart>;
+  firstCandle: {
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  };
+  candle1015: {
+    found: boolean;
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    vwap: number;
+    touchedVwap: boolean;
+    anyPost1015TouchedVwap: boolean;
+    vwapHitAt?: string | null;
+    vwapHitTimes?: string[];
+    triggerSource?: string | null;
+  };
+  vwapAngle: {
+    at1015Deg: number;
+    currentDeg: number;
+    bestPost1015Deg: number;
+    requiredDeg: number;
+    passedAt1015: boolean;
+  };
+  pivots: FibonacciPivots;
+  nearestPivot: {
+    name: string;
+    price: number;
+    distancePct: number;
+    isNear: boolean;
+  };
+  spotStopLoss: {
+    level: number;
+    brokenOnLastClose: boolean;
+    ruleText: string;
+  };
+  targets: OptionTarget[];
+  bars: IntradayBar[];
+  sectorSummary: SectorSummary;
+  sectorConfirmation: SectorConfirmation;
+}
+
+export interface BacktestTrade {
+  date: string;
+  symbol: string;
+  mode: ScanMode;
+  entryTime: string;
+  entryPrice: number;
+  vwapAtEntry: number;
+  vwapAngleDeg: number;
+  pivotRef: string;
+  targetPrice: number;
+  exitTime: string;
+  exitPrice: number;
+  pnlPct: number;
+  exitReason: string;
+}
+
+export type BacktestStrategy = 'fno_scanner' | 'bearish_futures';
+
+export interface BacktestResponse {
+  strategy?: BacktestStrategy;
+  mode: ScanMode;
+  universeLabel: string;
+  windowNote: string;
+  requireVwapAngle: boolean;
+  requireVwapTouch: boolean;
+  requireVwapSl?: boolean;
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  totalReturnPct: number;
+  avgWinPct: number;
+  avgLossPct: number;
+  profitFactor: number;
+  maxDrawdownPct: number;
+  durationMs: number;
+  trades: BacktestTrade[];
+}
+
+export interface JournalEntry {
+  id: string;
+  createdAt: string;
+  tradeDate: string;
+  entryTime: string;
+  symbol: string;
+  optionContract: string;
+  optionType: 'CE' | 'PE';
+  bias: ScanMode;
+  spotEntry: number | null;
+  vwapRef: number | null;
+  pivotRef: string;
+  optionEntry: number;
+  optionFirstLowSl: number | null;
+  optionTarget: number | null;
+  optionExit: number | null;
+  qty: number;
+  status: 'OPEN' | 'CLOSED';
+  exitReason: string;
+  notes: string;
+}
+
+export interface JournalPrefill {
+  symbol: string;
+  bias: ScanMode;
+  spotEntry: number;
+  vwapRef: number;
+  pivotRef: string;
+  optionContract?: string;
+  optionType?: 'CE' | 'PE';
+  optionEntry?: number;
+  optionFirstLowSl?: number;
+  optionTarget?: number;
+  qty?: number;
+}
+
+export interface PythonSourceFile {
+  name: string;
+  path: string;
+  content: string;
+}
+
+export type SourceScannerId = 'fno_scanner' | 'bearish_futures' | 'both';
+
+export interface StockEntryAlertCard {
+  symbol: string;
+  displaySymbol: string;
+  sector?: string;
+  sectorConfirmation?: SectorConfirmation;
+  mode: ScanMode;
+  sourceScanner?: SourceScannerId;
+  sourceLabel?: string;
+  spotLowBroken?: boolean;
+  prevDailyLow?: number | null;
+  spotLowBrokenAt?: string | null;
+  first1hLow?: number | null;
+  first1hLowBroken?: boolean;
+  first1hLowBrokenAt?: string | null;
+  optFirst1hHigh?: number | null;
+  optFirst1hHighBroken?: boolean;
+  optFirst1hHighBrokenAt?: string | null;
+  entryReady?: boolean;
+  entryTrigger?: 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  signalSlot?: string;
+  nextWaitSlot?: string | null;
+  triggerSource?: string | null;
+  spotTriggerSource?: string | null;
+  vwapHitAt?: string | null;
+  vwapLastHitAt?: string | null;
+  vwapHitTimes?: string[];
+  spotVwapHitAt?: string | null;
+  spotVwapHitTimes?: string[];
+  sessionDate: string;
+  spotClose: number;
+  spotVwap: number;
+  contract: string;
+  strikeKey: OptionChartKey;
+  lotSize: number;
+  expiryDate?: string;
+  expiryLabel?: string;
+  dteDays?: number;
+  rolledToNextExpiry?: boolean;
+  touchedVwap: boolean;
+  touchedOptionVwapOnly?: boolean;
+  touched1015Vwap: boolean;
+  touchedCurrentVwap: boolean;
+  anglePassed: boolean;
+  vwapAngleDeg: number;
+  entryPremium: number;
+  entryRule?: string;
+  currentPremium: number;
+  priceSource?: string;
+  impliedVolPct?: number;
+  supportPivot?: {
+    label: string;
+    price: number;
+    distancePct: number;
+  };
+  firstCandleLow: number;
+  riskPerUnit: number;
+  capitalPerLot: number;
+  stopLossValuePerLot: number;
+  target1Label: string;
+  target1Price: number;
+  target1ProfitPerLot: number;
+  target3Label: string;
+  target3Price: number;
+  target3ProfitPerLot: number;
+  activeTsl?: OptionActiveTsl;
+  targets: OptionFibTarget[];
+}
+
+export interface EntryAlertsBatchResponse {
+  mode: ScanMode;
+  evaluatedCount: number;
+  triggeredCount: number;
+  durationMs: number;
+  alerts: StockEntryAlertCard[];
+}
+
+export type SwingUniverseId = 'mc_nse_52w' | 'all_cash' | 'focus_cash' | 'custom';
+export type SwingHighScope = 'ath_or_52w' | 'ath_only';
+
+export interface SwingKcBar {
+  ts: number;
+  date: string;
+  hhmm: string;
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  kcUpper: number | null;
+  kcMiddle: number | null;
+  kcLower: number | null;
+}
+
+export interface SwingEntryPlan {
+  status: 'ACTIVE' | 'PENDING_NEXT_CANDLE' | 'WATCHING' | string;
+  signalTime: string | null;
+  signalClose: number | null;
+  signalVolume: number | null;
+  entryTime: string | null;
+  entryPrice: number | null;
+  stopLossPrice: number;
+  slTouched: boolean;
+  slBufferPct: number;
+  riskPerShare: number | null;
+  riskPct: number | null;
+  pnlFromEntryPct: number | null;
+}
+
+export interface SwingStockMatch {
+  symbol: string;
+  displaySymbol: string;
+  sector: string;
+  sourceTag?: string;
+  lastPrice: number;
+  changePct: number;
+  lastBarTime: string;
+  highTag: 'All-Time High' | '52-Week High' | string;
+  checksPassed: number;
+  allPassed: boolean;
+  swingPlan: SwingEntryPlan;
+  weekly: {
+    passed: boolean;
+    pricePassed: boolean;
+    volumePassed: boolean;
+    close: number;
+    high: number;
+    athHigh: number;
+    w52High: number;
+    volume: number;
+    priorHighestVolume: number;
+    beatBarsCount: number;
+    lookbackBars: number;
+    volumeRatio: number;
+  };
+  daily: {
+    passed: boolean;
+    pricePassed: boolean;
+    volumePassed: boolean;
+    close: number;
+    high: number;
+    breakoutLevel: number;
+    volume: number;
+    priorHighestVolume: number;
+    beatBarsCount: number;
+    lookbackBars: number;
+    volumeRatio: number;
+  };
+  hourly: {
+    passed: boolean;
+    noTouchAboveKc: boolean;
+    volumePassed: boolean;
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    priorHighestVolume: number;
+    beatBarsCount: number;
+    lookbackBars: number;
+    volumeRatio: number;
+    kcUpper: number;
+    kcMiddle: number;
+    kcLower: number;
+    aboveKcGapPct: number;
+    bars: SwingKcBar[];
+  };
+}
+
+export interface SwingScanResponse {
+  scannedAt: string;
+  universeId: SwingUniverseId;
+  universeLabel: string;
+  universeCount: number;
+  excludedFnoCount: number;
+  highScope: SwingHighScope;
+  volLookback: number;
+  includeNear: boolean;
+  keltner: {
+    length: number;
+    multiplier: number;
+  };
+  marketStatus: 'LIVE' | 'CLOSED';
+  lastTradingDate: string;
+  lastTradingBarTime: string;
+  matchedCount: number;
+  strictCount: number;
+  durationMs: number;
+  results: SwingStockMatch[];
+}
+
+export type BearishFuturesUniverseId = 'all_futures' | 'nifty50_fno' | 'bank_fin_fno' | 'custom';
+
+export interface BearishFuturesAtmPePlan {
+  contract: string;
+  strike: number;
+  lotSize: number;
+  expiryDate?: string;
+  expiryLabel?: string;
+  dteDays?: number;
+  rolledToNextExpiry?: boolean;
+  priceSource?: string;
+  impliedVolPct?: number;
+  entryPremium: number;
+  entryRule?: string;
+  currentPremium: number;
+  firstCandleLowSl: number;
+  capitalPerLot: number;
+  stopLossValuePerLot: number;
+  supportPivot?: {
+    label: string;
+    price: number;
+    distancePct: number;
+  };
+  touchedOptionVwap?: boolean;
+  target1Label: string;
+  target1Price: number;
+  target1ProfitPerLot: number;
+  target3Label: string;
+  target3Price: number;
+  target3ProfitPerLot: number;
+  activeTsl?: OptionActiveTsl;
+  targets: OptionFibTarget[];
+  pivotsBasis?: string;
+}
+
+export interface BearishFuturesMatch {
+  symbol: string;
+  displaySymbol: string;
+  sector: string;
+  sectorConfirmation: SectorConfirmation;
+  sessionDate?: string;
+  lastPrice: number;
+  prevClose: number;
+  changePct: number;
+  dailyLow: number;
+  prevDailyLow: number;
+  spotLowBroken: boolean;
+  spotLowBrokenAt: string;
+  first1hLow: number;
+  first1hLowBroken: boolean;
+  first1hLowBrokenAt: string | null;
+  optFirst1hHigh?: number | null;
+  optFirst1hHighBroken?: boolean;
+  optFirst1hHighBrokenAt?: string | null;
+  entryReady?: boolean;
+  entryTrigger?: 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  entryTriggeredAt?: string | null;
+  spotCloseBelowPrevLow: boolean;
+  spotVwap?: number;
+  vwapAngleDeg?: number;
+  volume: number;
+  dailyEma4: number;
+  dailyEma7: number;
+  weeklyEma4: number;
+  weeklyEma7: number;
+  lastBarTime: string;
+  spotStopLoss: {
+    level: number;
+    brokenOnLastClose: boolean;
+    ruleText: string;
+  };
+  atmPe: BearishFuturesAtmPePlan;
+}
+
+export interface BearishFuturesResponse {
+  scannedAt: string;
+  universeId: BearishFuturesUniverseId;
+  universeLabel: string;
+  universeCount: number;
+  minClose: number;
+  minVolume: number;
+  marketStatus: 'LIVE' | 'CLOSED';
+  lastTradingDate: string;
+  lastTradingBarTime: string;
+  matchedCount: number;
+  alertCount?: number;
+  durationMs: number;
+  sectorSummary: SectorSummary;
+  results: BearishFuturesMatch[];
+}

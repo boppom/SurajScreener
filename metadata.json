@@ -1,0 +1,6 @@
+{
+  "name": "NSE Futures Scanner",
+  "description": "Python-powered multi-timeframe NSE Futures stock scanner evaluating Daily and 1-Hour SMA(20), 5-bar Low breakdown, and RSI(14) filters with Entry/Exit staging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

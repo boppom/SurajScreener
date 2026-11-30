@@ -1,0 +1,924 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import type { JournalEntry, JournalPrefill, ScanMode } from '../types/scanner';
+import { CopySymbolButton } from './CopySymbolButton';
+
+interface OptionJournalViewProps {
+  prefill: JournalPrefill | null;
+  onClearPrefill: () => void;
+}
+
+type JournalFilter = 'all' | 'open' | 'closed' | 'CE' | 'PE';
+
+interface LiveOptionQuote {
+  ltp: number;
+  spotLtp: number | null;
+  priceSource: string;
+  expiryDate?: string | null;
+}
+
+const FIVE_MIN_SECONDS = 300;
+
+const EXIT_REASON_OPTIONS = [
+  'Target Hit (Fib Pivot)',
+  'Spot Closed Below VWAP / Pivot',
+  'Spot Closed Above VWAP / Pivot',
+  'Option 1st Candle Low Hit',
+  'End of Day Exit',
+  'Manual Exit',
+];
+
+function formatCountdown(sec: number): string {
+  const s = Math.max(0, sec);
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}m ${String(rem).padStart(2, '0')}s`;
+}
+
+export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalViewProps) {
+  const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<JournalFilter>('all');
+
+  const [livePrices, setLivePrices] = useState<Record<string, LiveOptionQuote>>({});
+  const [refreshingPnl, setRefreshingPnl] = useState<boolean>(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+  const [nextRefreshSec, setNextRefreshSec] = useState<number>(FIVE_MIN_SECONDS);
+
+  const [symbol, setSymbol] = useState<string>('');
+  const [optionContract, setOptionContract] = useState<string>('');
+  const [optionType, setOptionType] = useState<'CE' | 'PE'>('CE');
+  const [bias, setBias] = useState<ScanMode>('bullish');
+  const [tradeDate, setTradeDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [entryTime, setEntryTime] = useState<string>('10:15');
+  const [spotEntry, setSpotEntry] = useState<string>('');
+  const [vwapRef, setVwapRef] = useState<string>('');
+  const [pivotRef, setPivotRef] = useState<string>('');
+  const [optionEntry, setOptionEntry] = useState<string>('');
+  const [optionFirstLowSl, setOptionFirstLowSl] = useState<string>('');
+  const [optionTarget, setOptionTarget] = useState<string>('');
+  const [optionExit, setOptionExit] = useState<string>('');
+  const [qty, setQty] = useState<string>('250');
+  const [exitReason, setExitReason] = useState<string>('');
+  const [notes, setNotes] = useState<string>('');
+  const [saving, setSaving] = useState<boolean>(false);
+
+  const [closingId, setClosingId] = useState<string | null>(null);
+  const [closingPrice, setClosingPrice] = useState<string>('');
+  const [closingReason, setClosingReason] = useState<string>(EXIT_REASON_OPTIONS[0]);
+
+  const entriesRef = useRef<JournalEntry[]>(entries);
+  entriesRef.current = entries;
+
+  const fetchLiveOpenPnl = useCallback(async (targetEntries?: JournalEntry[], forceRefresh = false) => {
+    const source = targetEntries ?? entriesRef.current;
+    const openTrades = source.filter((e) => e.status === 'OPEN');
+    if (openTrades.length === 0) {
+      setLivePrices({});
+      setNextRefreshSec(FIVE_MIN_SECONDS);
+      return;
+    }
+    setRefreshingPnl(true);
+    try {
+      const res = await fetch('/api/journal/live-prices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          forceRefresh,
+          items: openTrades.map((t) => ({
+            id: t.id,
+            symbol: t.symbol,
+            optionContract: t.optionContract,
+            optionType: t.optionType,
+            bias: t.bias,
+          })),
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.prices && typeof data.prices === 'object') {
+          setLivePrices(data.prices as Record<string, LiveOptionQuote>);
+        }
+        setLastRefreshedAt(
+          typeof data?.refreshedAt === 'string'
+            ? data.refreshedAt
+            : new Date().toLocaleTimeString()
+        );
+      }
+    } catch {
+      // ignore transient poll error
+    } finally {
+      setRefreshingPnl(false);
+      setNextRefreshSec(FIVE_MIN_SECONDS);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/journal')
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return;
+        const list: JournalEntry[] = data.entries || [];
+        setEntries(list);
+        setLoading(false);
+        if (list.some((e) => e.status === 'OPEN')) {
+          void fetchLiveOpenPnl(list, false);
+        }
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchLiveOpenPnl]);
+
+  const hasOpenTrades = useMemo(
+    () => entries.some((e) => e.status === 'OPEN'),
+    [entries]
+  );
+
+  // Automatic 5-minute P&L refresh timer for open journal positions
+  useEffect(() => {
+    if (!hasOpenTrades) return;
+    const timer = window.setInterval(() => {
+      setNextRefreshSec((prev) => {
+        if (prev <= 1) {
+          void fetchLiveOpenPnl(undefined, true);
+          return FIVE_MIN_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasOpenTrades, fetchLiveOpenPnl]);
+
+  useEffect(() => {
+    if (!prefill) return;
+    setSymbol(prefill.symbol);
+    setBias(prefill.bias);
+    setOptionType(prefill.optionType ?? (prefill.bias === 'bullish' ? 'CE' : 'PE'));
+    setSpotEntry(prefill.spotEntry.toFixed(2));
+    setVwapRef(prefill.vwapRef.toFixed(2));
+    setPivotRef(prefill.pivotRef);
+    const roundedStrike = Math.round(prefill.spotEntry / 10) * 10;
+    setOptionContract(
+      prefill.optionContract ?? `${roundedStrike} ${prefill.bias === 'bullish' ? 'CE' : 'PE'}`
+    );
+    if (prefill.optionEntry !== undefined) {
+      setOptionEntry(prefill.optionEntry.toFixed(2));
+    }
+    if (prefill.optionFirstLowSl !== undefined) {
+      setOptionFirstLowSl(prefill.optionFirstLowSl.toFixed(2));
+    }
+    if (prefill.optionTarget !== undefined) {
+      setOptionTarget(prefill.optionTarget.toFixed(2));
+    }
+    if (prefill.qty !== undefined && prefill.qty > 0) {
+      setQty(String(prefill.qty));
+    }
+    onClearPrefill();
+  }, [prefill, onClearPrefill]);
+
+  const handleAddTrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaving(true);
+    try {
+      const res = await fetch('/api/journal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol,
+          optionContract,
+          optionType,
+          bias,
+          tradeDate,
+          entryTime,
+          spotEntry: spotEntry || null,
+          vwapRef: vwapRef || null,
+          pivotRef,
+          optionEntry: Number(optionEntry),
+          optionFirstLowSl: optionFirstLowSl || null,
+          optionTarget: optionTarget || null,
+          optionExit: optionExit || null,
+          qty: Number(qty) || 1,
+          exitReason,
+          notes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save trade');
+      const nextEntries: JournalEntry[] = data.entries || [];
+      setEntries(nextEntries);
+      if (nextEntries.some((t) => t.status === 'OPEN')) {
+        void fetchLiveOpenPnl(nextEntries, false);
+      }
+      setOptionEntry('');
+      setOptionFirstLowSl('');
+      setOptionTarget('');
+      setOptionExit('');
+      setExitReason('');
+      setNotes('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCloseTrade = async (id: string) => {
+    if (!closingPrice) return;
+    try {
+      const res = await fetch(`/api/journal/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          optionExit: Number(closingPrice),
+          status: 'CLOSED',
+          exitReason: closingReason,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setEntries(data.entries || []);
+        setClosingId(null);
+        setClosingPrice('');
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const handleDeleteTrade = async (id: string) => {
+    try {
+      const res = await fetch(`/api/journal/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (res.ok) {
+        setEntries(data.entries || []);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const metrics = useMemo(() => {
+    const closed = entries.filter((e) => e.status === 'CLOSED' && e.optionExit !== null);
+    const openTrades = entries.filter((e) => e.status === 'OPEN');
+    let totalPnl = 0;
+    let wins = 0;
+    for (const t of closed) {
+      const pnl = ((t.optionExit ?? t.optionEntry) - t.optionEntry) * t.qty;
+      totalPnl += pnl;
+      if (pnl > 0) wins += 1;
+    }
+    let openPnl = 0;
+    let openPricedCount = 0;
+    for (const t of openTrades) {
+      const quote = livePrices[t.id];
+      if (quote && Number.isFinite(quote.ltp)) {
+        openPnl += (quote.ltp - t.optionEntry) * t.qty;
+        openPricedCount += 1;
+      }
+    }
+    const winRate = closed.length > 0 ? (wins / closed.length) * 100 : 0;
+    return {
+      total: entries.length,
+      openCount: openTrades.length,
+      closedCount: closed.length,
+      winRate,
+      totalPnl,
+      openPnl: openPricedCount > 0 ? openPnl : null,
+      openPricedCount,
+    };
+  }, [entries, livePrices]);
+
+  const filteredEntries = useMemo(() => {
+    return entries.filter((e) => {
+      if (filter === 'open') return e.status === 'OPEN';
+      if (filter === 'closed') return e.status === 'CLOSED';
+      if (filter === 'CE') return e.optionType === 'CE';
+      if (filter === 'PE') return e.optionType === 'PE';
+      return true;
+    });
+  }, [entries, filter]);
+
+  const handleExportCsv = () => {
+    if (!filteredEntries.length) return;
+    const headers = [
+      'Date',
+      'Time',
+      'Stock',
+      'Option',
+      'Type',
+      'Bias',
+      'Spot Entry',
+      'VWAP Ref',
+      'Pivot Ref',
+      'Option Entry',
+      '1st Candle Low SL',
+      'Option Exit',
+      'Qty',
+      'P&L (INR)',
+      'Status',
+      'Exit Reason',
+      'Notes',
+    ];
+    const rows = filteredEntries.map((e) => {
+      const pnl =
+        e.status === 'CLOSED' && e.optionExit !== null
+          ? ((e.optionExit - e.optionEntry) * e.qty).toFixed(2)
+          : '';
+      return [
+        e.tradeDate,
+        e.entryTime,
+        e.symbol,
+        e.optionContract,
+        e.optionType,
+        e.bias,
+        e.spotEntry ?? '',
+        e.vwapRef ?? '',
+        `"${e.pivotRef}"`,
+        e.optionEntry,
+        e.optionFirstLowSl ?? '',
+        e.optionExit ?? '',
+        e.qty,
+        pnl,
+        e.status,
+        `"${e.exitReason}"`,
+        `"${e.notes.replace(/"/g, '""')}"`,
+      ];
+    });
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `option_trading_journal_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 md:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y md:divide-y-0 md:divide-x divide-slate-200">
+        <div className="p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Logged Trades</div>
+          <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
+            {metrics.total}
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5">
+            {metrics.openCount} Open · {metrics.closedCount} Closed
+          </div>
+        </div>
+        <div className="p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Win Rate</div>
+          <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
+            {metrics.winRate.toFixed(1)}%
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5">
+            Across closed option trades
+          </div>
+        </div>
+        <div className="p-4">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Realized Net P&amp;L</div>
+          <div
+            className={`text-2xl font-semibold font-mono tabular-nums mt-1 ${
+              metrics.totalPnl >= 0 ? 'text-green-700' : 'text-red-700'
+            }`}
+          >
+            {metrics.totalPnl >= 0 ? '+' : ''}₹{metrics.totalPnl.toFixed(2)}
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5">
+            {metrics.closedCount} closed option trade{metrics.closedCount === 1 ? '' : 's'}
+          </div>
+        </div>
+        <div className="p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Open Live P&amp;L
+            </span>
+            <span className="text-[11px] font-medium text-blue-700">
+              Refreshes every 5 min
+            </span>
+          </div>
+          <div
+            className={`text-2xl font-semibold font-mono tabular-nums mt-1 ${
+              metrics.openPnl === null
+                ? 'text-slate-400'
+                : metrics.openPnl >= 0
+                ? 'text-green-700'
+                : 'text-red-700'
+            }`}
+          >
+            {metrics.openCount === 0
+              ? '₹0.00'
+              : metrics.openPnl === null
+              ? refreshingPnl
+                ? 'Updating...'
+                : 'Pending'
+              : `${metrics.openPnl >= 0 ? '+' : ''}₹${metrics.openPnl.toFixed(2)}`}
+          </div>
+          <div className="text-xs text-slate-600 mt-0.5 font-mono tabular-nums">
+            {metrics.openCount === 0
+              ? 'No open positions · Auto 5m refresh ready'
+              : `Will refresh every 5 min · Next in ${formatCountdown(nextRefreshSec)}${
+                  lastRefreshedAt ? ` · Last ${lastRefreshedAt}` : ''
+                }`}
+          </div>
+        </div>
+      </div>
+
+      <form
+        onSubmit={handleAddTrade}
+        className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden"
+      >
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Log Option Trade</h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Record your 10:15 VWAP &amp; Fibonacci Pivot option entry, Option 1st Candle Low stop-loss, and final exit.
+            </p>
+          </div>
+        </div>
+        <div className="p-5 space-y-4">
+
+        {error && (
+          <div className="border border-red-200 bg-red-50 text-red-800 rounded px-3 py-2 text-xs">
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
+          <div>
+            <label htmlFor="j-symbol" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Stock Symbol
+            </label>
+            <input
+              id="j-symbol"
+              type="text"
+              required
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value)}
+              placeholder="RELIANCE"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-contract" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Option Strike
+            </label>
+            <input
+              id="j-contract"
+              type="text"
+              required
+              value={optionContract}
+              onChange={(e) => setOptionContract(e.target.value)}
+              placeholder="1380 CE"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-type" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Option Type
+            </label>
+            <select
+              id="j-type"
+              value={optionType}
+              onChange={(e) => {
+                const t = e.target.value as 'CE' | 'PE';
+                setOptionType(t);
+                setBias(t === 'CE' ? 'bullish' : 'bearish');
+              }}
+              className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              <option value="CE">CE (Bullish)</option>
+              <option value="PE">PE (Bearish)</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="j-date" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Trade Date
+            </label>
+            <input
+              id="j-date"
+              type="date"
+              value={tradeDate}
+              onChange={(e) => setTradeDate(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-time" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Entry Time
+            </label>
+            <input
+              id="j-time"
+              type="text"
+              value={entryTime}
+              onChange={(e) => setEntryTime(e.target.value)}
+              placeholder="10:15"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-qty" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Qty / Lot
+            </label>
+            <input
+              id="j-qty"
+              type="number"
+              min="1"
+              required
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-opt-entry" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Option Entry (₹)
+            </label>
+            <input
+              id="j-opt-entry"
+              type="number"
+              step="0.05"
+              required
+              value={optionEntry}
+              onChange={(e) => setOptionEntry(e.target.value)}
+              placeholder="28.50"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-first-low" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Option 1st Candle Low SL
+            </label>
+            <input
+              id="j-first-low"
+              type="number"
+              step="0.05"
+              value={optionFirstLowSl}
+              onChange={(e) => setOptionFirstLowSl(e.target.value)}
+              placeholder="19.00"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-opt-exit" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Option Exit (₹ optional)
+            </label>
+            <input
+              id="j-opt-exit"
+              type="number"
+              step="0.05"
+              value={optionExit}
+              onChange={(e) => setOptionExit(e.target.value)}
+              placeholder="Leave blank if open"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-spot" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Spot Price (₹)
+            </label>
+            <input
+              id="j-spot"
+              type="number"
+              step="0.05"
+              value={spotEntry}
+              onChange={(e) => setSpotEntry(e.target.value)}
+              placeholder="1377.50"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-vwap" className="block text-[11px] font-medium text-slate-600 mb-1">
+              VWAP / Pivot Ref
+            </label>
+            <input
+              id="j-vwap"
+              type="text"
+              value={pivotRef ? `${vwapRef ? `VWAP ${vwapRef} · ` : ''}${pivotRef}` : vwapRef}
+              onChange={(e) => setPivotRef(e.target.value)}
+              placeholder="VWAP + PP"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="j-reason" className="block text-[11px] font-medium text-slate-600 mb-1">
+              Exit Reason
+            </label>
+            <select
+              id="j-reason"
+              value={exitReason}
+              onChange={(e) => setExitReason(e.target.value)}
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              <option value="">Open / Pending</option>
+              {EXIT_REASON_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Trade note (e.g. 10:15 candle touched VWAP near Fib PP, entered CE)"
+            className="flex-1 min-w-[240px] px-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {saving ? 'Saving...' : 'Add Option Trade'}
+          </button>
+        </div>
+        </div>
+      </form>
+
+      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+            {(
+              [
+                ['all', 'All Trades'],
+                ['open', 'Open'],
+                ['closed', 'Closed'],
+                ['CE', 'CE (Bullish)'],
+                ['PE', 'PE (Bearish)'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setFilter(key)}
+                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                  filter === key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <span className="text-xs font-medium text-slate-600 font-mono tabular-nums">
+              P&amp;L will refresh every 5 min
+              {hasOpenTrades ? ` (${formatCountdown(nextRefreshSec)})` : ''}
+            </span>
+            {hasOpenTrades && (
+              <button
+                type="button"
+                onClick={() => void fetchLiveOpenPnl(undefined, true)}
+                disabled={refreshingPnl}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingPnl ? 'animate-spin' : ''}`} />
+                {refreshingPnl ? 'Refreshing...' : 'Refresh P&L'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={filteredEntries.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Journal CSV
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="p-6 text-sm text-slate-500">Loading option journal...</div>
+        ) : filteredEntries.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            No option trades logged yet. Use the form above or click &ldquo;Log to Option Journal&rdquo; from the Entry &amp; Exit screen.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
+                  <th className="py-2.5 px-3">Date / Time</th>
+                  <th className="py-2.5 px-3">Stock &amp; Contract</th>
+                  <th className="py-2.5 px-3">VWAP / Pivot Ref</th>
+                  <th className="py-2.5 px-3 text-right">Entry (₹)</th>
+                  <th className="py-2.5 px-3 text-right">1st Low SL</th>
+                  <th className="py-2.5 px-3 text-right">Exit / Live LTP (₹)</th>
+                  <th className="py-2.5 px-3 text-right">Qty</th>
+                  <th className="py-2.5 px-3 text-right">P&amp;L (₹)</th>
+                  <th className="py-2.5 px-3">Status / Exit Reason</th>
+                  <th className="py-2.5 px-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {filteredEntries.map((item) => {
+                  const isClosed = item.status === 'CLOSED' && item.optionExit !== null;
+                  const quote = !isClosed ? livePrices[item.id] : undefined;
+                  const pnl = isClosed
+                    ? ((item.optionExit ?? item.optionEntry) - item.optionEntry) * item.qty
+                    : quote && Number.isFinite(quote.ltp)
+                    ? (quote.ltp - item.optionEntry) * item.qty
+                    : null;
+                  const pnlPct =
+                    pnl !== null && item.optionEntry > 0 && item.qty > 0
+                      ? (pnl / (item.optionEntry * item.qty)) * 100
+                      : null;
+
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                        <div>{item.tradeDate}</div>
+                        <div className="text-[11px] text-slate-400">{item.entryTime} IST</div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-semibold text-slate-900 font-mono">
+                            {item.optionContract.toUpperCase().startsWith(item.symbol.toUpperCase())
+                              ? item.optionContract
+                              : `${item.symbol} ${item.optionContract}`}
+                          </span>
+                          <CopySymbolButton
+                            text={
+                              item.optionContract.toUpperCase().startsWith(item.symbol.toUpperCase())
+                                ? item.optionContract
+                                : `${item.symbol} ${item.optionContract}`
+                            }
+                          />
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {item.optionType === 'CE' ? 'Bullish CE' : 'Bearish PE'}
+                          {item.notes ? ` · ${item.notes}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
+                        <div>{item.spotEntry ? `Spot ₹${item.spotEntry.toFixed(1)}` : '-'}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {item.vwapRef ? `VWAP ₹${item.vwapRef.toFixed(1)}` : ''}{' '}
+                          {item.pivotRef ? `· ${item.pivotRef}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {item.optionEntry.toFixed(2)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-red-700">
+                        {item.optionFirstLowSl !== null ? item.optionFirstLowSl.toFixed(2) : '-'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                        {isClosed ? (
+                          <span>{item.optionExit?.toFixed(2)}</span>
+                        ) : quote ? (
+                          <div>
+                            <div className="font-semibold text-blue-700">
+                              ₹{quote.ltp.toFixed(2)}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              {quote.priceSource}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">
+                            {refreshingPnl ? '...' : '-'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                        {item.qty}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                          pnl === null
+                            ? 'text-slate-400'
+                            : pnl >= 0
+                            ? 'text-green-700'
+                            : 'text-red-700'
+                        }`}
+                      >
+                        {pnl === null ? (
+                          <span className="text-xs font-normal">
+                            {refreshingPnl ? 'Updating...' : 'Pending 5m'}
+                          </span>
+                        ) : (
+                          <div>
+                            <div>
+                              {pnl >= 0 ? '+' : ''}₹{pnl.toFixed(2)}
+                            </div>
+                            <div className="text-[10px] font-medium">
+                              {isClosed ? 'Realized' : 'Live'}
+                              {pnlPct !== null
+                                ? ` (${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(1)}%)`
+                                : ''}
+                            </div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div
+                          className={`font-medium ${
+                            item.status === 'OPEN' ? 'text-amber-700' : 'text-slate-800'
+                          }`}
+                        >
+                          {item.status}
+                        </div>
+                        {item.exitReason && (
+                          <div className="text-[11px] text-slate-500">{item.exitReason}</div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        {closingId === item.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              step="0.05"
+                              value={closingPrice}
+                              onChange={(e) => setClosingPrice(e.target.value)}
+                              placeholder="Exit ₹"
+                              className="w-20 px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                            />
+                            <select
+                              value={closingReason}
+                              onChange={(e) => setClosingReason(e.target.value)}
+                              className="px-1.5 py-1 text-[11px] border border-slate-300 rounded bg-white max-w-[130px]"
+                            >
+                              {EXIT_REASON_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => void handleCloseTrade(item.id)}
+                              className="px-2 py-1 text-[11px] font-medium bg-slate-900 text-white rounded"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setClosingId(null)}
+                              className="px-2 py-1 text-[11px] text-slate-600"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-2">
+                            {item.status === 'OPEN' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setClosingId(item.id);
+                                  setClosingPrice(quote ? quote.ltp.toFixed(2) : '');
+                                }}
+                                className="text-xs font-medium text-blue-600 hover:text-blue-800 cursor-pointer"
+                              >
+                                Close Trade
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteTrade(item.id)}
+                              className="text-slate-400 hover:text-red-700"
+                              title="Delete entry"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

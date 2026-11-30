@@ -1,0 +1,4877 @@
+#!/usr/bin/env python3
+"""
+NSE Futures 1-Hour Multi-Timeframe Scanner, Sector Momentum Confirmation,
+1-Hour VWAP (45-Degree Angle) + Fibonacci Pivot Entry/Exit & 60-Day Backtest Engine.
+"""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+import concurrent.futures
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+CACHE_DIR = os.path.join("/tmp", "nse_scanner_cache")
+CACHE_TTL_SECONDS = 300
+VWAP_ANGLE_NORM_PCT = 0.25  # 0.25% VWAP change per 1H candle = 45 degrees
+
+DISPLAY_ALIAS: Dict[str, str] = {
+    "^NSEI": "NIFTY",
+    "^NSEBANK": "BANKNIFTY",
+}
+
+SECTOR_INDICES: List[Tuple[str, str]] = [
+    ("^NSEBANK", "Nifty Bank"),
+    ("^CNXPSUBANK", "Nifty PSU Bank"),
+    ("^CNXIT", "Nifty IT"),
+    ("^CNXAUTO", "Nifty Auto"),
+    ("^CNXPHARMA", "Nifty Pharma"),
+    ("^CNXMETAL", "Nifty Metal"),
+    ("^CNXFMCG", "Nifty FMCG"),
+    ("^CNXENERGY", "Nifty Energy"),
+    ("^CNXREALTY", "Nifty Realty"),
+    ("^CNXINFRA", "Nifty Infra"),
+]
+
+PSU_BANKS = {"SBIN.NS", "BANKBARODA.NS", "PNB.NS", "CANBK.NS", "UNIONBANK.NS"}
+
+SECTOR_TO_INDEX: Dict[str, str] = {
+    "Banking": "Nifty Bank",
+    "NBFC": "Nifty Bank",
+    "Financials": "Nifty Bank",
+    "Insurance": "Nifty Bank",
+    "Housing Finance": "Nifty Bank",
+    "Power Finance": "Nifty Bank",
+    "Cards": "Nifty Bank",
+    "Exchange": "Nifty Bank",
+    "Depository": "Nifty Bank",
+    "Broking": "Nifty Bank",
+    "Financial Tech": "Nifty Bank",
+    "IT Services": "Nifty IT",
+    "ER&D": "Nifty IT",
+    "Auto Tech": "Nifty IT",
+    "Internet": "Nifty IT",
+    "Fintech": "Nifty IT",
+    "Consumer Tech": "Nifty IT",
+    "Auto": "Nifty Auto",
+    "Auto Ancillary": "Nifty Auto",
+    "Tyres": "Nifty Auto",
+    "Batteries": "Nifty Auto",
+    "Pharma": "Nifty Pharma",
+    "Healthcare": "Nifty Pharma",
+    "Diagnostics": "Nifty Pharma",
+    "Metals": "Nifty Metal",
+    "Metals & Mining": "Nifty Metal",
+    "FMCG": "Nifty FMCG",
+    "Beverages": "Nifty FMCG",
+    "QSR": "Nifty FMCG",
+    "Consumer": "Nifty FMCG",
+    "Retail": "Nifty FMCG",
+    "Apparel": "Nifty FMCG",
+    "Consumer Durables": "Nifty FMCG",
+    "Electricals": "Nifty FMCG",
+    "Hospitality": "Nifty FMCG",
+    "Energy": "Nifty Energy",
+    "Power": "Nifty Energy",
+    "Gas": "Nifty Energy",
+    "Power Exchange": "Nifty Energy",
+    "Real Estate": "Nifty Realty",
+    "Infrastructure": "Nifty Infra",
+    "Cement": "Nifty Infra",
+    "Capital Goods": "Nifty Infra",
+    "Defence": "Nifty Infra",
+    "Travel & Rail": "Nifty Infra",
+    "Logistics": "Nifty Infra",
+    "Aviation": "Nifty Infra",
+    "Telecom": "Nifty Infra",
+    "Telecom Infra": "Nifty Infra",
+    "Chemicals": "Nifty Infra",
+    "Paints": "Nifty Infra",
+    "Agrochem": "Nifty Infra",
+    "Fertilizers": "Nifty Infra",
+    "Cables": "Nifty Infra",
+    "Pipes": "Nifty Infra",
+    "EMS": "Nifty Infra",
+    "Conglomerate": "Nifty Infra",
+}
+
+
+NSE_FUTURES_UNIVERSE: List[Tuple[str, str]] = [
+    ("^NSEI", "Index Futures"),
+    ("^NSEBANK", "Index Futures"),
+    ("RELIANCE.NS", "Energy"),
+    ("TCS.NS", "IT Services"),
+    ("HDFCBANK.NS", "Banking"),
+    ("ICICIBANK.NS", "Banking"),
+    ("INFY.NS", "IT Services"),
+    ("SBIN.NS", "Banking"),
+    ("BHARTIARTL.NS", "Telecom"),
+    ("ITC.NS", "FMCG"),
+    ("LT.NS", "Infrastructure"),
+    ("AXISBANK.NS", "Banking"),
+    ("KOTAKBANK.NS", "Banking"),
+    ("HINDUNILVR.NS", "FMCG"),
+    ("BAJFINANCE.NS", "Financials"),
+    ("MARUTI.NS", "Auto"),
+    ("M&M.NS", "Auto"),
+    ("SUNPHARMA.NS", "Pharma"),
+    ("TITAN.NS", "Consumer"),
+    ("ASIANPAINT.NS", "Chemicals"),
+    ("WIPRO.NS", "IT Services"),
+    ("HCLTECH.NS", "IT Services"),
+    ("ULTRACEMCO.NS", "Cement"),
+    ("NTPC.NS", "Power"),
+    ("POWERGRID.NS", "Power"),
+    ("ONGC.NS", "Energy"),
+    ("COALINDIA.NS", "Metals & Mining"),
+    ("ADANIENT.NS", "Conglomerate"),
+    ("ADANIPORTS.NS", "Infrastructure"),
+    ("JSWSTEEL.NS", "Metals"),
+    ("TATASTEEL.NS", "Metals"),
+    ("HINDALCO.NS", "Metals"),
+    ("BAJAJFINSV.NS", "Financials"),
+    ("TECHM.NS", "IT Services"),
+    ("DRREDDY.NS", "Pharma"),
+    ("CIPLA.NS", "Pharma"),
+    ("APOLLOHOSP.NS", "Healthcare"),
+    ("EICHERMOT.NS", "Auto"),
+    ("BAJAJ-AUTO.NS", "Auto"),
+    ("HEROMOTOCO.NS", "Auto"),
+    ("GRASIM.NS", "Cement"),
+    ("INDUSINDBK.NS", "Banking"),
+    ("BRITANNIA.NS", "FMCG"),
+    ("NESTLEIND.NS", "FMCG"),
+    ("TATACONSUM.NS", "FMCG"),
+    ("SBILIFE.NS", "Insurance"),
+    ("HDFCLIFE.NS", "Insurance"),
+    ("SHRIRAMFIN.NS", "Financials"),
+    ("TRENT.NS", "Retail"),
+    ("BEL.NS", "Defence"),
+    ("JIOFIN.NS", "Financials"),
+    ("ETERNAL.NS", "Consumer Tech"),
+    ("AMBUJACEM.NS", "Cement"),
+    ("ACC.NS", "Cement"),
+    ("SHREECEM.NS", "Cement"),
+    ("DALBHARAT.NS", "Cement"),
+    ("JKCEMENT.NS", "Cement"),
+    ("BLUESTARCO.NS", "Consumer Durables"),
+    ("PGEL.NS", "EMS"),
+    ("LICI.NS", "Insurance"),
+    ("ICICIGI.NS", "Insurance"),
+    ("ICICIPRULI.NS", "Insurance"),
+    ("COFORGE.NS", "IT Services"),
+    ("PERSISTENT.NS", "IT Services"),
+    ("MPHASIS.NS", "IT Services"),
+    ("LTIM.NS", "IT Services"),
+    ("LTTS.NS", "ER&D"),
+    ("TATAELXSI.NS", "ER&D"),
+    ("KPITTECH.NS", "Auto Tech"),
+    ("CYIENT.NS", "ER&D"),
+    ("TATACOMM.NS", "Telecom"),
+    ("COROMANDEL.NS", "Fertilizers"),
+    ("CHAMBLFERT.NS", "Fertilizers"),
+    ("DLF.NS", "Real Estate"),
+    ("GODREJPROP.NS", "Real Estate"),
+    ("OBEROIRLTY.NS", "Real Estate"),
+    ("PRESTIGE.NS", "Real Estate"),
+    ("LODHA.NS", "Real Estate"),
+    ("FORTIS.NS", "Healthcare"),
+    ("MAXHEALTH.NS", "Healthcare"),
+    ("SYNGENE.NS", "Healthcare"),
+    ("LALPATHLAB.NS", "Diagnostics"),
+    ("HAVELLS.NS", "Electricals"),
+    ("VOLTAS.NS", "Consumer Durables"),
+    ("CROMPTON.NS", "Electricals"),
+    ("DIXON.NS", "EMS"),
+    ("POLYCAB.NS", "Cables"),
+    ("KEI.NS", "Cables"),
+    ("INDHOTEL.NS", "Hospitality"),
+    ("PIDILITIND.NS", "Chemicals"),
+    ("BERGEPAINT.NS", "Paints"),
+    ("SRF.NS", "Chemicals"),
+    ("PIIND.NS", "Agrochem"),
+    ("UPL.NS", "Agrochem"),
+    ("DEEPAKNTR.NS", "Chemicals"),
+    ("NAVINFLUOR.NS", "Chemicals"),
+    ("TATACHEM.NS", "Chemicals"),
+    ("AARTIIND.NS", "Chemicals"),
+    ("BANKBARODA.NS", "Banking"),
+    ("PNB.NS", "Banking"),
+    ("CANBK.NS", "Banking"),
+    ("UNIONBANK.NS", "Banking"),
+    ("IDFCFIRSTB.NS", "Banking"),
+    ("FEDERALBNK.NS", "Banking"),
+    ("AUBANK.NS", "Banking"),
+    ("BANDHANBNK.NS", "Banking"),
+    ("RBLBANK.NS", "Banking"),
+    ("CHOLAFIN.NS", "NBFC"),
+    ("MUTHOOTFIN.NS", "NBFC"),
+    ("MANAPPURAM.NS", "NBFC"),
+    ("M&MFIN.NS", "NBFC"),
+    ("LICHSGFIN.NS", "Housing Finance"),
+    ("PFC.NS", "Power Finance"),
+    ("RECLTD.NS", "Power Finance"),
+    ("SBICARD.NS", "Cards"),
+    ("ABCAPITAL.NS", "Financials"),
+    ("BSE.NS", "Exchange"),
+    ("MCX.NS", "Exchange"),
+    ("CDSL.NS", "Depository"),
+    ("ANGELONE.NS", "Broking"),
+    ("CAMS.NS", "Financial Tech"),
+    ("KFINTECH.NS", "Financial Tech"),
+    ("HAL.NS", "Defence"),
+    ("BHEL.NS", "Capital Goods"),
+    ("SIEMENS.NS", "Capital Goods"),
+    ("ABB.NS", "Capital Goods"),
+    ("CGPOWER.NS", "Capital Goods"),
+    ("CUMMINSIND.NS", "Capital Goods"),
+    ("IRCTC.NS", "Travel & Rail"),
+    ("BPCL.NS", "Energy"),
+    ("IOC.NS", "Energy"),
+    ("GAIL.NS", "Gas"),
+    ("HINDPETRO.NS", "Energy"),
+    ("IGL.NS", "Gas"),
+    ("MGL.NS", "Gas"),
+    ("PETRONET.NS", "Gas"),
+    ("JINDALSTEL.NS", "Metals"),
+    ("SAIL.NS", "Metals"),
+    ("NMDC.NS", "Metals & Mining"),
+    ("VEDL.NS", "Metals & Mining"),
+    ("NATIONALUM.NS", "Metals"),
+    ("HINDCOPPER.NS", "Metals"),
+    ("APLAPOLLO.NS", "Metals"),
+    ("TATAPOWER.NS", "Power"),
+    ("TORNTPOWER.NS", "Power"),
+    ("NHPC.NS", "Power"),
+    ("IEX.NS", "Power Exchange"),
+    ("BHARATFORG.NS", "Auto Ancillary"),
+    ("MOTHERSON.NS", "Auto Ancillary"),
+    ("SONACOMS.NS", "Auto Ancillary"),
+    ("ASHOKLEY.NS", "Auto"),
+    ("ESCORTS.NS", "Auto"),
+    ("TVSMOTOR.NS", "Auto"),
+    ("BALKRISIND.NS", "Tyres"),
+    ("MRF.NS", "Tyres"),
+    ("APOLLOTYRE.NS", "Tyres"),
+    ("EXIDEIND.NS", "Batteries"),
+    ("DABUR.NS", "FMCG"),
+    ("MARICO.NS", "FMCG"),
+    ("GODREJCP.NS", "FMCG"),
+    ("COLPAL.NS", "FMCG"),
+    ("UBL.NS", "Beverages"),
+    ("UNITDSPR.NS", "Beverages"),
+    ("VBL.NS", "Beverages"),
+    ("JUBLFOOD.NS", "QSR"),
+    ("PAGEIND.NS", "Apparel"),
+    ("KALYANKJIL.NS", "Retail"),
+    ("NYKAA.NS", "Retail"),
+    ("ASTRAL.NS", "Pipes"),
+    ("SUPREMEIND.NS", "Pipes"),
+    ("LUPIN.NS", "Pharma"),
+    ("AUROPHARMA.NS", "Pharma"),
+    ("BIOCON.NS", "Pharma"),
+    ("TORNTPHARM.NS", "Pharma"),
+    ("ALKEM.NS", "Pharma"),
+    ("GLENMARK.NS", "Pharma"),
+    ("LAURUSLABS.NS", "Pharma"),
+    ("GRANULES.NS", "Pharma"),
+    ("DIVISLAB.NS", "Pharma"),
+    ("NAUKRI.NS", "Internet"),
+    ("PAYTM.NS", "Fintech"),
+    ("POLICYBZR.NS", "Fintech"),
+    ("DELHIVERY.NS", "Logistics"),
+    ("CONCOR.NS", "Logistics"),
+    ("INDIGO.NS", "Aviation"),
+    ("GMRAIRPORT.NS", "Infrastructure"),
+    ("INDUSTOWER.NS", "Telecom Infra"),
+    ("IDEA.NS", "Telecom"),
+    ("COCHINSHIP.NS", "Defence"),
+    ("MAZDOCK.NS", "Defence"),
+    ("BDL.NS", "Defence"),
+    ("SOLARINDS.NS", "Defence"),
+    ("HUDCO.NS", "Financials"),
+    ("IRFC.NS", "Financials"),
+    ("360ONE.NS", "Financials"),
+    ("HDFCAMC.NS", "Financials"),
+    ("IIFL.NS", "Financials"),
+    ("NUVAMA.NS", "Broking"),
+    ("PNBHOUSING.NS", "Housing Finance"),
+    ("POONAWALLA.NS", "NBFC"),
+    ("MFSL.NS", "Insurance"),
+    ("YESBANK.NS", "Banking"),
+    ("IREDA.NS", "Power Finance"),
+    ("NBCC.NS", "Infrastructure"),
+    ("RVNL.NS", "Infrastructure"),
+    ("TITAGARH.NS", "Capital Goods"),
+    ("POWERINDIA.NS", "Capital Goods"),
+    ("SJVN.NS", "Power"),
+    ("JSWENERGY.NS", "Power"),
+    ("SUZLON.NS", "Power"),
+    ("INOXWIND.NS", "Power"),
+    ("PREMIERENE.NS", "Power"),
+    ("WAAREEENER.NS", "Power"),
+    ("ADANIENSOL.NS", "Power"),
+    ("ADANIGREEN.NS", "Power"),
+    ("TIINDIA.NS", "Auto Ancillary"),
+    ("UNOMINDA.NS", "Auto Ancillary"),
+    ("DMART.NS", "Retail"),
+    ("PPLPHARMA.NS", "Pharma"),
+    ("MANKIND.NS", "Pharma"),
+    ("ZYDUSLIFE.NS", "Pharma"),
+    ("PATANJALI.NS", "FMCG"),
+    ("HFCL.NS", "Telecom"),
+    ("OIL.NS", "Energy"),
+    ("ATGL.NS", "Gas"),
+    ("KAYNES.NS", "EMS"),
+    ("AMBER.NS", "EMS"),
+]
+
+SYMBOL_TO_RAW_SECTOR: Dict[str, str] = {sym: sec for sym, sec in NSE_FUTURES_UNIVERSE}
+
+
+def normalize_symbol(raw: str) -> str:
+    s = raw.strip().upper()
+    if s in ("NIFTY", "NIFTY50", "NIFTY 50", "^NSEI"):
+        return "^NSEI"
+    if s in ("BANKNIFTY", "BANK NIFTY", "^NSEBANK"):
+        return "^NSEBANK"
+    if "." not in s and not s.startswith("^"):
+        return f"{s}.NS"
+    return s
+
+
+def display_name(symbol: str) -> str:
+    return DISPLAY_ALIAS.get(symbol, symbol.replace(".NS", ""))
+
+
+def map_sector_index_name(symbol: str, raw_sector: str) -> str:
+    if symbol == "^NSEBANK":
+        return "Nifty Bank"
+    if symbol in PSU_BANKS:
+        return "Nifty PSU Bank"
+    return SECTOR_TO_INDEX.get(raw_sector, "Nifty Infra")
+
+
+def build_universe(universe_id: str, custom_symbols: Optional[List[str]] = None) -> Tuple[str, List[Tuple[str, str]]]:
+    if universe_id == "custom" and custom_symbols:
+        cleaned: List[Tuple[str, str]] = []
+        seen = set()
+        for raw in custom_symbols:
+            if not raw.strip():
+                continue
+            sym = normalize_symbol(raw)
+            if sym not in seen:
+                seen.add(sym)
+                cleaned.append((sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Custom")))
+        return ("Custom Watchlist", cleaned)
+
+    if universe_id == "bank_fin_fno":
+        subset = [
+            item
+            for item in NSE_FUTURES_UNIVERSE
+            if item[1] in ("Banking", "NBFC", "Financials", "Insurance", "Housing Finance", "Power Finance", "Cards", "Exchange", "Depository", "Broking", "Financial Tech")
+            or item[0] == "^NSEBANK"
+        ]
+        return ("Banking & Financials F&O", subset)
+
+    if universe_id == "nifty50_fno":
+        return ("Nifty 50 & Index Futures", NSE_FUTURES_UNIVERSE[:52])
+
+    return ("NSE Futures Segment", NSE_FUTURES_UNIVERSE)
+
+
+DEFAULT_ENABLED_RULES: Dict[str, bool] = {
+    "daily_sma": True,
+    "daily_bar_1": True,
+    "daily_bar_2": True,
+    "daily_bar_3": True,
+    "daily_bar_4": True,
+    "daily_bar_5": True,
+    "hourly_sma": True,
+    "hourly_bar_1": True,
+    "hourly_bar_2": True,
+    "hourly_bar_3": True,
+    "hourly_bar_4": True,
+    "hourly_bar_5": True,
+    "daily_rsi": True,
+    "hourly_rsi": True,
+}
+
+
+def get_rules_meta(mode: str = "bullish") -> List[Dict[str, str]]:
+    if mode == "bearish":
+        return [
+            {"id": "daily_sma", "timeframe": "Daily", "expression": "Daily Close Less than Daily Sma( Daily Close , 20 )", "shortLabel": "D Close < SMA(20)"},
+            {"id": "daily_bar_1", "timeframe": "Daily", "expression": "Daily Close Less than 1 day ago Low", "shortLabel": "D Close < Low[-1]"},
+            {"id": "daily_bar_2", "timeframe": "Daily", "expression": "Daily Close Less than 2 days ago Low", "shortLabel": "D Close < Low[-2]"},
+            {"id": "daily_bar_3", "timeframe": "Daily", "expression": "Daily Close Less than 3 days ago Low", "shortLabel": "D Close < Low[-3]"},
+            {"id": "daily_bar_4", "timeframe": "Daily", "expression": "Daily Close Less than 4 days ago Low", "shortLabel": "D Close < Low[-4]"},
+            {"id": "daily_bar_5", "timeframe": "Daily", "expression": "Daily Close Less than 5 days ago Low", "shortLabel": "D Close < Low[-5]"},
+            {"id": "hourly_sma", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Less than [0] 1 hour Sma( [0] 1 hour Close , 20 )", "shortLabel": "1H Close < SMA(20)"},
+            {"id": "hourly_bar_1", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Less than [-1] 1 hour Low", "shortLabel": "1H Close < Low[-1]"},
+            {"id": "hourly_bar_2", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Less than [-2] 1 hour Low", "shortLabel": "1H Close < Low[-2]"},
+            {"id": "hourly_bar_3", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Less than [-3] 1 hour Low", "shortLabel": "1H Close < Low[-3]"},
+            {"id": "hourly_bar_4", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Less than [-4] 1 hour Low", "shortLabel": "1H Close < Low[-4]"},
+            {"id": "hourly_bar_5", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Less than [-5] 1 hour Low", "shortLabel": "1H Close < Low[-5]"},
+            {"id": "daily_rsi", "timeframe": "Daily", "expression": "Daily Rsi(14) Less than Number 40", "shortLabel": "Daily RSI(14) < 40"},
+            {"id": "hourly_rsi", "timeframe": "1 Hour", "expression": "[0] 1 hour Rsi(14) Less than Number 40", "shortLabel": "1H RSI(14) < 40"},
+        ]
+
+    return [
+        {"id": "daily_sma", "timeframe": "Daily", "expression": "Daily Close Greater than Daily Sma( Daily Close , 20 )", "shortLabel": "D Close > SMA(20)"},
+        {"id": "daily_bar_1", "timeframe": "Daily", "expression": "Daily Close Greater than 1 day ago High", "shortLabel": "D Close > High[-1]"},
+        {"id": "daily_bar_2", "timeframe": "Daily", "expression": "Daily Close Greater than 2 days ago High", "shortLabel": "D Close > High[-2]"},
+        {"id": "daily_bar_3", "timeframe": "Daily", "expression": "Daily Close Greater than 3 days ago High", "shortLabel": "D Close > High[-3]"},
+        {"id": "daily_bar_4", "timeframe": "Daily", "expression": "Daily Close Greater than 4 days ago High", "shortLabel": "D Close > High[-4]"},
+        {"id": "daily_bar_5", "timeframe": "Daily", "expression": "Daily Close Greater than 5 days ago High", "shortLabel": "D Close > High[-5]"},
+        {"id": "hourly_sma", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Greater than [0] 1 hour Sma( [0] 1 hour Close , 20 )", "shortLabel": "1H Close > SMA(20)"},
+        {"id": "hourly_bar_1", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Greater than [-1] 1 hour High", "shortLabel": "1H Close > High[-1]"},
+        {"id": "hourly_bar_2", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Greater than [-2] 1 hour High", "shortLabel": "1H Close > High[-2]"},
+        {"id": "hourly_bar_3", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Greater than [-3] 1 hour High", "shortLabel": "1H Close > High[-3]"},
+        {"id": "hourly_bar_4", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Greater than [-4] 1 hour High", "shortLabel": "1H Close > High[-4]"},
+        {"id": "hourly_bar_5", "timeframe": "1 Hour", "expression": "[0] 1 hour Close Greater than [-5] 1 hour High", "shortLabel": "1H Close > High[-5]"},
+        {"id": "daily_rsi", "timeframe": "Daily", "expression": "Daily Rsi(14) Greater than Number 60", "shortLabel": "Daily RSI(14) > 60"},
+        {"id": "hourly_rsi", "timeframe": "1 Hour", "expression": "[0] 1 hour Rsi(14) Greater than Number 60", "shortLabel": "1H RSI(14) > 60"},
+    ]
+
+
+def _read_cache(
+    cache_key: str,
+    ttl_seconds: Optional[int] = None,
+    allow_stale: bool = False,
+) -> Optional[Any]:
+    try:
+        path = os.path.join(CACHE_DIR, f"{cache_key}.json")
+        if not os.path.exists(path):
+            return None
+        effective_ttl = CACHE_TTL_SECONDS if ttl_seconds is None else max(1, int(ttl_seconds))
+        if not allow_stale and (time.time() - os.path.getmtime(path) > effective_ttl):
+            return None
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _write_cache(cache_key: str, bars: List[Dict[str, Any]]) -> None:
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        path = os.path.join(CACHE_DIR, f"{cache_key}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(bars, f)
+    except Exception:
+        pass
+
+
+def normalize_nse_hourly_bars(bars: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Merge Yahoo Finance mid-hour live quote ticks (e.g., 12:58) into their active NSE 1-hour candle
+    bucket (09:15, 10:15, 11:15, 12:15, 13:15, 14:15, 15:15).
+    """
+    out: List[Dict[str, Any]] = []
+    for b in bars:
+        hh, mm = map(int, b["hhmm"].split(":"))
+        total_m = hh * 60 + mm
+        if total_m < 9 * 60 + 15:
+            bucket_idx = 0
+        else:
+            bucket_idx = (total_m - (9 * 60 + 15)) // 60
+            if bucket_idx > 6:
+                bucket_idx = 6
+        b_m = 9 * 60 + 15 + bucket_idx * 60
+        b_hhmm = f"{b_m // 60:02d}:{b_m % 60:02d}"
+
+        if out and out[-1]["date"] == b["date"] and out[-1]["hhmm"] == b_hhmm:
+            prev = out[-1]
+            prev["high"] = round(max(prev["high"], b["high"]), 2)
+            prev["low"] = round(min(prev["low"], b["low"]), 2)
+            prev["close"] = round(b["close"], 2)
+            prev["volume"] = int(prev["volume"] + b["volume"])
+        else:
+            nb = dict(b)
+            nb["hhmm"] = b_hhmm
+            nb["time"] = f"{b['date']} {b_hhmm}"
+            out.append(nb)
+    return out
+
+
+def fetch_yahoo_bars(
+    symbol: str,
+    interval: str,
+    range_str: str,
+    timeout: int = 8,
+    use_cache: bool = True,
+    ttl_seconds: Optional[int] = None,
+) -> Optional[List[Dict[str, Any]]]:
+    cache_key = hashlib.md5(f"{symbol}|{interval}|{range_str}|ist3".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    encoded_sym = urllib.parse.quote(symbol)
+    hosts = ["query2.finance.yahoo.com", "query1.finance.yahoo.com"]
+    random.shuffle(hosts)
+
+    payload = None
+    rate_limited = False
+    for attempt in range(3):
+        host = hosts[attempt % len(hosts)]
+        url = f"https://{host}/v8/finance/chart/{encoded_sym}?interval={interval}&range={range_str}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                break
+        except urllib.error.HTTPError as err:
+            if err.code == 429:
+                rate_limited = True
+                time.sleep(0.5 * (attempt + 1) + random.uniform(0.1, 0.35))
+                continue
+            stale = _read_cache(cache_key, allow_stale=True)
+            return stale
+        except Exception:
+            time.sleep(0.2 * (attempt + 1))
+            continue
+
+    if payload is None:
+        if rate_limited or use_cache:
+            return _read_cache(cache_key, allow_stale=True)
+        return _read_cache(cache_key, allow_stale=True)
+
+    try:
+        result = payload["chart"]["result"][0]
+        timestamps = result.get("timestamp") or []
+        quote = result["indicators"]["quote"][0]
+        opens = quote.get("open") or []
+        highs = quote.get("high") or []
+        lows = quote.get("low") or []
+        closes = quote.get("close") or []
+        volumes = quote.get("volume") or []
+    except (KeyError, IndexError, TypeError):
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for i, ts in enumerate(timestamps):
+        o = opens[i] if i < len(opens) else None
+        h = highs[i] if i < len(highs) else None
+        l = lows[i] if i < len(lows) else None
+        c = closes[i] if i < len(closes) else None
+        v = volumes[i] if i < len(volumes) else 0
+        if o is None or h is None or l is None or c is None:
+            continue
+        if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c)):
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": dt_ist.strftime("%H:%M"),
+                "time": dt_ist.strftime("%Y-%m-%d" if interval in ("1d", "1wk", "1mo") else "%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(c), 2),
+                "volume": int(v or 0),
+            }
+        )
+
+    if interval == "1h" and bars:
+        bars = normalize_nse_hourly_bars(bars)
+
+    if bars:
+        _write_cache(cache_key, bars)
+    return bars
+
+
+def _groww_base_symbol(symbol: str) -> str:
+    if symbol == "^NSEI":
+        return "NIFTY"
+    if symbol == "^NSEBANK":
+        return "BANKNIFTY"
+    return display_name(symbol)
+
+
+def _fetch_groww_json(url: str, timeout: int = 7) -> Optional[Any]:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def fetch_groww_spot_quote(
+    symbol: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 18,
+) -> Optional[Dict[str, Any]]:
+    """
+    Live NSE equity spot quote from Groww (not indices where accord_points can lag).
+    """
+    if symbol.startswith("^"):
+        return None
+    base = _groww_base_symbol(symbol)
+    cache_key = hashlib.md5(f"groww_spot|{base}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    url = f"https://groww.in/v1/api/stocks_data/v1/accord_points/exchange/NSE/segment/CASH/latest_prices_ohlc/{urllib.parse.quote(base)}"
+    data = _fetch_groww_json(url, timeout=6)
+    if not isinstance(data, dict) or not data.get("ltp"):
+        return None
+    try:
+        ltp = round(float(data["ltp"]), 2)
+        if ltp <= 0:
+            return None
+        out = {
+            "ltp": ltp,
+            "open": round(float(data.get("open") or ltp), 2),
+            "high": round(float(data.get("high") or ltp), 2),
+            "low": round(float(data.get("low") or ltp), 2),
+            "prevClose": round(float(data.get("close") or ltp), 2),
+            "volume": int(data.get("volume") or 0),
+        }
+        _write_cache(cache_key, out)
+        return out
+    except (TypeError, ValueError):
+        return None
+
+
+def fetch_groww_cash_hourly(
+    symbol: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 22,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Real NSE 1-hour cash/index candles from Groww charting service.
+    """
+    base = _groww_base_symbol(symbol)
+    cache_key = hashlib.md5(f"groww_cash_1h|{base}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - 12 * 86400 * 1000
+    url = (
+        f"https://groww.in/v1/api/charting_service/v2/chart/exchange/NSE/segment/CASH/{urllib.parse.quote(base)}"
+        f"?endTimeInMillis={end_ms}&intervalInMinutes=60&startTimeInMillis={start_ms}"
+    )
+    data = _fetch_groww_json(url, timeout=7)
+    candles = data.get("candles") if isinstance(data, dict) else None
+    if not candles:
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for c in candles:
+        if not isinstance(c, list) or len(c) < 5:
+            continue
+        ts, o, h, l, cl = c[0], c[1], c[2], c[3], c[4]
+        vol = c[5] if len(c) > 5 else 0
+        if o is None or h is None or l is None or cl is None:
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": dt_ist.strftime("%H:%M"),
+                "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(cl), 2),
+                "volume": int(vol or 0),
+            }
+        )
+    if not bars:
+        return None
+    bars = normalize_nse_hourly_bars(bars)
+    _write_cache(cache_key, bars)
+    return bars
+
+
+def fetch_groww_cash_5m(
+    symbol: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 18,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Real NSE 5-minute cash/index candles from Groww charting service for exact HH:MM trigger timestamps.
+    """
+    base = _groww_base_symbol(symbol)
+    cache_key = hashlib.md5(f"groww_cash_5m|{base}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - 6 * 86400 * 1000
+    url = (
+        f"https://groww.in/v1/api/charting_service/v2/chart/exchange/NSE/segment/CASH/{urllib.parse.quote(base)}"
+        f"?endTimeInMillis={end_ms}&intervalInMinutes=5&startTimeInMillis={start_ms}"
+    )
+    data = _fetch_groww_json(url, timeout=6)
+    candles = data.get("candles") if isinstance(data, dict) else None
+    if not candles:
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for c in candles:
+        if not isinstance(c, list) or len(c) < 5:
+            continue
+        ts, o, h, l, cl = c[0], c[1], c[2], c[3], c[4]
+        vol = c[5] if len(c) > 5 else 0
+        if o is None or h is None or l is None or cl is None:
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        hhmm = dt_ist.strftime("%H:%M")
+        if hhmm < "09:15" or hhmm > "15:30":
+            continue
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": hhmm,
+                "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(cl), 2),
+                "volume": int(vol or 0),
+            }
+        )
+    if not bars:
+        return None
+    _write_cache(cache_key, bars)
+    return bars
+
+
+def resolve_groww_search_id(symbol: str) -> Optional[str]:
+    if symbol == "^NSEI":
+        return "nifty"
+    if symbol == "^NSEBANK":
+        return "nifty-bank"
+    base = _groww_base_symbol(symbol)
+    cache_key = hashlib.md5(f"groww_sid|{base}|v1".encode()).hexdigest()
+    cached = _read_cache(cache_key, ttl_seconds=604800)
+    if isinstance(cached, dict) and cached.get("sid"):
+        return str(cached["sid"])
+
+    url = f"https://groww.in/v1/api/search/v1/entity?app=false&page=0&q={urllib.parse.quote(base)}&size=8"
+    data = _fetch_groww_json(url, timeout=6)
+    content = data.get("content") if isinstance(data, dict) else None
+    if not content:
+        return None
+
+    match = next(
+        (
+            x
+            for x in content
+            if (x.get("nse_scrip_code") or "").upper() == base.upper() and x.get("search_id")
+        ),
+        None,
+    )
+    if not match:
+        match = next(
+            (
+                x
+                for x in content
+                if x.get("entity_type") == "OPTION_CHAIN"
+                and (x.get("title") or "").upper().startswith(base.upper() + " ")
+                and x.get("search_id")
+            ),
+            None,
+        )
+    if match and match.get("search_id"):
+        sid = str(match["search_id"])
+        _write_cache(cache_key, {"sid": sid})
+        return sid
+    return None
+
+
+def fetch_groww_option_chain(
+    symbol: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 20,
+) -> Optional[Dict[str, Any]]:
+    sid = resolve_groww_search_id(symbol)
+    if not sid:
+        return None
+
+    cache_key = hashlib.md5(f"groww_oc|{sid}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    url = f"https://groww.in/v1/api/option_chain_service/v1/option_chain/{urllib.parse.quote(sid)}"
+    data = _fetch_groww_json(url, timeout=7)
+    oc = data.get("optionChain") if isinstance(data, dict) else None
+    if not isinstance(oc, dict) or not oc.get("optionChains"):
+        return None
+
+    exp_dto = oc.get("expiryDetailsDto") or {}
+    expiry_date = exp_dto.get("currentExpiry")
+    lot_size = int(exp_dto.get("expiryLotSize") or 0)
+    contracts: Dict[str, Dict[str, Any]] = {}
+    strikes_set = set()
+
+    for row in oc.get("optionChains") or []:
+        for key_name, opt_type in (("callOption", "CE"), ("putOption", "PE")):
+            opt = row.get(key_name)
+            if not isinstance(opt, dict) or not opt.get("strikePrice") or not opt.get("growwContractId"):
+                continue
+            strike_val = _fmt_strike(float(opt["strikePrice"]) / 100.0)
+            strikes_set.add(float(strike_val))
+            c_lot = int(opt.get("marketLot") or lot_size or 0)
+            if lot_size <= 0 and c_lot > 0:
+                lot_size = c_lot
+            contracts[f"{strike_val}|{opt_type}"] = {
+                "contractId": str(opt["growwContractId"]),
+                "displayName": str(opt.get("longDisplayName") or ""),
+                "strike": strike_val,
+                "optType": opt_type,
+                "ltp": round(float(opt.get("ltp") or 0.0), 2),
+                "open": round(float(opt.get("open") or 0.0), 2),
+                "high": round(float(opt.get("high") or 0.0), 2),
+                "low": round(float(opt.get("low") or 0.0), 2),
+                "prevClose": round(float(opt.get("close") or 0.0), 2),
+                "volume": int(opt.get("volume") or 0),
+                "oi": int(opt.get("openInterest") or 0),
+                "lotSize": c_lot,
+            }
+
+    if not contracts:
+        return None
+
+    out = {
+        "expiryDate": expiry_date,
+        "expiryDates": exp_dto.get("expiryDates") or [],
+        "lotSize": lot_size,
+        "strikes": sorted(strikes_set),
+        "contracts": contracts,
+    }
+    _write_cache(cache_key, out)
+    return out
+
+
+def fetch_groww_option_hourly(
+    contract_id: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 22,
+) -> Optional[List[Dict[str, Any]]]:
+    cache_key = hashlib.md5(f"groww_opt_1h|{contract_id}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - 6 * 86400 * 1000
+    url = (
+        f"https://groww.in/v1/api/stocks_fo_data/v1/charting_service/chart/exchange/NSE/segment/FNO/{urllib.parse.quote(contract_id)}"
+        f"?endTimeInMillis={end_ms}&intervalInMinutes=60&startTimeInMillis={start_ms}"
+    )
+    data = _fetch_groww_json(url, timeout=7)
+    candles = data.get("candles") if isinstance(data, dict) else None
+    if not candles:
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for c in candles:
+        if not isinstance(c, list) or len(c) < 5:
+            continue
+        ts, o, h, l, cl = c[0], c[1], c[2], c[3], c[4]
+        vol = c[5] if len(c) > 5 else 0
+        if o is None or h is None or l is None or cl is None:
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": dt_ist.strftime("%H:%M"),
+                "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(cl), 2),
+                "volume": int(vol or 0),
+            }
+        )
+    if not bars:
+        return None
+    bars = normalize_nse_hourly_bars(bars)
+    _write_cache(cache_key, bars)
+    return bars
+
+
+def fetch_groww_option_5m(
+    contract_id: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 18,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Real NSE 5-minute option candles from Groww charting service for exact HH:MM trigger timestamps.
+    """
+    cache_key = hashlib.md5(f"groww_opt_5m|{contract_id}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - 6 * 86400 * 1000
+    url = (
+        f"https://groww.in/v1/api/stocks_fo_data/v1/charting_service/chart/exchange/NSE/segment/FNO/{urllib.parse.quote(contract_id)}"
+        f"?endTimeInMillis={end_ms}&intervalInMinutes=5&startTimeInMillis={start_ms}"
+    )
+    data = _fetch_groww_json(url, timeout=6)
+    candles = data.get("candles") if isinstance(data, dict) else None
+    if not candles:
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for c in candles:
+        if not isinstance(c, list) or len(c) < 5:
+            continue
+        ts, o, h, l, cl = c[0], c[1], c[2], c[3], c[4]
+        vol = c[5] if len(c) > 5 else 0
+        if o is None or h is None or l is None or cl is None:
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        hhmm = dt_ist.strftime("%H:%M")
+        if hhmm < "09:15" or hhmm > "15:30":
+            continue
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": hhmm,
+                "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(cl), 2),
+                "volume": int(vol or 0),
+            }
+        )
+    if not bars:
+        return None
+    _write_cache(cache_key, bars)
+    return bars
+
+
+def fetch_single_sector_perf(sym: str, name: str, candle_slot: str, use_cache: bool) -> Optional[Dict[str, Any]]:
+    daily = fetch_yahoo_bars(sym, "1d", "1mo", use_cache=use_cache)
+    if not daily or len(daily) < 2:
+        return None
+
+    current_close = daily[-1]["close"]
+    prev_close = daily[-2]["close"]
+
+    if candle_slot != "latest":
+        hourly = fetch_yahoo_bars(sym, "1h", "10d", use_cache=use_cache)
+        if hourly:
+            latest_date = hourly[-1]["date"]
+            slot_bar = next((b for b in hourly if b["date"] == latest_date and b["hhmm"] == candle_slot), None)
+            prev_day = next((b for b in reversed(daily) if b["date"] < latest_date), daily[-2])
+            if slot_bar and prev_day:
+                current_close = slot_bar["close"]
+                prev_close = prev_day["close"]
+
+    chg_pct = round(((current_close - prev_close) / prev_close) * 100.0, 2) if prev_close else 0.0
+    return {
+        "symbol": sym,
+        "name": name,
+        "close": round(current_close, 2),
+        "changePct": chg_pct,
+    }
+
+
+def fetch_sector_rankings(candle_slot: str = "latest", use_cache: bool = True) -> Dict[str, Any]:
+    entries: List[Dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        futs = [
+            pool.submit(fetch_single_sector_perf, sym, name, candle_slot, use_cache)
+            for sym, name in SECTOR_INDICES
+        ]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                res = fut.result()
+                if res is not None:
+                    entries.append(res)
+            except Exception:
+                pass
+
+    by_desc = sorted(entries, key=lambda x: -x["changePct"])
+    by_asc = sorted(entries, key=lambda x: x["changePct"])
+
+    top_gainers = [{**item, "rank": idx + 1} for idx, item in enumerate(by_desc[:3])]
+    top_losers = [{**item, "rank": idx + 1} for idx, item in enumerate(by_asc[:3])]
+
+    return {
+        "topGainers": top_gainers,
+        "topLosers": top_losers,
+        "allSectors": by_desc,
+    }
+
+
+def compute_sector_confirmation(
+    symbol: str,
+    raw_sector: str,
+    mode: str,
+    sector_summary: Dict[str, Any],
+) -> Dict[str, Any]:
+    index_name = map_sector_index_name(symbol, raw_sector)
+    all_map = {s["name"]: s["changePct"] for s in sector_summary.get("allSectors", [])}
+    gainers_map = {s["name"]: s for s in sector_summary.get("topGainers", [])}
+    losers_map = {s["name"]: s for s in sector_summary.get("topLosers", [])}
+
+    sector_chg = all_map.get(index_name)
+
+    if mode == "bullish":
+        if index_name in gainers_map:
+            g = gainers_map[index_name]
+            return {
+                "indexName": index_name,
+                "changePct": g["changePct"],
+                "confirmed": True,
+                "status": "TOP_GAINER",
+                "rank": g["rank"],
+                "label": f"Top #{g['rank']} Gainer ({index_name})",
+            }
+        if index_name in losers_map:
+            l = losers_map[index_name]
+            return {
+                "indexName": index_name,
+                "changePct": l["changePct"],
+                "confirmed": False,
+                "status": "TOP_LOSER",
+                "rank": l["rank"],
+                "label": f"In Top #{l['rank']} Loser ({index_name})",
+            }
+    else:
+        if index_name in losers_map:
+            l = losers_map[index_name]
+            return {
+                "indexName": index_name,
+                "changePct": l["changePct"],
+                "confirmed": True,
+                "status": "TOP_LOSER",
+                "rank": l["rank"],
+                "label": f"Top #{l['rank']} Loser ({index_name})",
+            }
+        if index_name in gainers_map:
+            g = gainers_map[index_name]
+            return {
+                "indexName": index_name,
+                "changePct": g["changePct"],
+                "confirmed": False,
+                "status": "TOP_GAINER",
+                "rank": g["rank"],
+                "label": f"In Top #{g['rank']} Gainer ({index_name})",
+            }
+
+    return {
+        "indexName": index_name,
+        "changePct": sector_chg,
+        "confirmed": False,
+        "status": "NEUTRAL",
+        "rank": None,
+        "label": f"{index_name}",
+    }
+
+
+def compute_sma_series(values: List[float], period: int) -> List[Optional[float]]:
+    out: List[Optional[float]] = [None] * len(values)
+    if period <= 0 or len(values) < period:
+        return out
+    running = sum(values[:period])
+    out[period - 1] = running / period
+    for i in range(period, len(values)):
+        running += values[i] - values[i - period]
+        out[i] = running / period
+    return out
+
+
+def compute_wilder_rsi_series(closes: List[float], period: int = 14) -> List[Optional[float]]:
+    n = len(closes)
+    out: List[Optional[float]] = [None] * n
+    if period <= 0 or n <= period:
+        return out
+
+    gains: List[float] = []
+    losses: List[float] = []
+    for i in range(1, n):
+        diff = closes[i] - closes[i - 1]
+        gains.append(diff if diff > 0 else 0.0)
+        losses.append(-diff if diff < 0 else 0.0)
+
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+
+    if avg_loss == 0:
+        out[period] = 100.0 if avg_gain > 0 else 50.0
+    else:
+        rs = avg_gain / avg_loss
+        out[period] = 100.0 - (100.0 / (1.0 + rs))
+
+    for i in range(period, len(gains)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
+        idx = i + 1
+        if avg_loss == 0:
+            out[idx] = 100.0 if avg_gain > 0 else 50.0
+        else:
+            rs = avg_gain / avg_loss
+            out[idx] = 100.0 - (100.0 / (1.0 + rs))
+
+    return out
+
+
+def compute_fibonacci_pivots(prev_high: float, prev_low: float, prev_close: float) -> Dict[str, float]:
+    pp = (prev_high + prev_low + prev_close) / 3.0
+    rng = prev_high - prev_low
+    return {
+        "pp": round(pp, 2),
+        "r1": round(pp + 0.382 * rng, 2),
+        "r2": round(pp + 0.618 * rng, 2),
+        "r3": round(pp + 1.000 * rng, 2),
+        "s1": round(pp - 0.382 * rng, 2),
+        "s2": round(pp - 0.618 * rng, 2),
+        "s3": round(pp - 1.000 * rng, 2),
+    }
+
+
+def compute_vwap_with_angle(
+    session_hourly: List[Dict[str, Any]],
+    norm_pct: float = VWAP_ANGLE_NORM_PCT,
+) -> List[Dict[str, Any]]:
+    non_zero_vols = [b["volume"] for b in session_hourly if b.get("volume", 0) > 0]
+    fallback_vol = int(sum(non_zero_vols) / len(non_zero_vols)) if non_zero_vols else 1
+
+    cum_pv = 0.0
+    cum_vol = 0.0
+    out: List[Dict[str, Any]] = []
+    prev_vwap: Optional[float] = None
+
+    for bar in session_hourly:
+        tp = (bar["high"] + bar["low"] + bar["close"]) / 3.0
+        vol = bar["volume"] if bar.get("volume", 0) > 0 else fallback_vol
+        cum_pv += tp * vol
+        cum_vol += vol
+        vwap_val = round(cum_pv / cum_vol, 2)
+
+        if prev_vwap is not None and prev_vwap > 0:
+            pct_slope = ((vwap_val - prev_vwap) / prev_vwap) * 100.0
+            angle_deg = round(math.degrees(math.atan(pct_slope / max(0.05, norm_pct))), 1)
+        else:
+            angle_deg = 0.0
+
+        prev_vwap = vwap_val
+        out.append({**bar, "vwap": vwap_val, "vwapAngleDeg": angle_deg})
+
+    return out
+
+
+STRIKE_STEP_OVERRIDES: Dict[str, float] = {
+    "^NSEI": 50.0,
+    "^NSEBANK": 100.0,
+    "TATASTEEL.NS": 5.0,
+    "COALINDIA.NS": 5.0,
+    "TATAPOWER.NS": 5.0,
+    "COCHINSHIP.NS": 20.0,
+    "HDFCBANK.NS": 10.0,
+    "ICICIBANK.NS": 10.0,
+    "AXISBANK.NS": 20.0,
+    "SBIN.NS": 10.0,
+    "RELIANCE.NS": 20.0,
+}
+
+
+def get_nse_strike_step(symbol: str, price: float) -> float:
+    if symbol in STRIKE_STEP_OVERRIDES:
+        return STRIKE_STEP_OVERRIDES[symbol]
+    if price < 50:
+        return 1.0
+    if price < 150:
+        return 2.5
+    if price < 450:
+        return 5.0
+    if price < 1000:
+        return 10.0
+    if price < 2500:
+        return 20.0
+    if price < 5000:
+        return 50.0
+    if price < 10000:
+        return 100.0
+    return 200.0
+
+
+NSE_LOT_SIZES: Dict[str, int] = {
+    "^NSEI": 75,
+    "^NSEBANK": 30,
+    "ADANIENT.NS": 300,
+    "ADANIPORTS.NS": 475,
+    "AMBUJACEM.NS": 1050,
+    "APOLLOHOSP.NS": 125,
+    "ASIANPAINT.NS": 250,
+    "AXISBANK.NS": 625,
+    "BAJAJ-AUTO.NS": 75,
+    "BAJAJFINSV.NS": 500,
+    "BAJFINANCE.NS": 125,
+    "BANKBARODA.NS": 2925,
+    "BEL.NS": 2850,
+    "BHARTIARTL.NS": 475,
+    "BLUESTARCO.NS": 325,
+    "BPCL.NS": 1800,
+    "CIPLA.NS": 325,
+    "COALINDIA.NS": 1350,
+    "COCHINSHIP.NS": 325,
+    "COFORGE.NS": 375,
+    "COROMANDEL.NS": 350,
+    "DLF.NS": 825,
+    "DRREDDY.NS": 625,
+    "EICHERMOT.NS": 175,
+    "FORTIS.NS": 775,
+    "GRASIM.NS": 250,
+    "HAL.NS": 150,
+    "HAVELLS.NS": 500,
+    "HCLTECH.NS": 350,
+    "HDFCBANK.NS": 550,
+    "HDFCLIFE.NS": 1100,
+    "HEROMOTOCO.NS": 150,
+    "HINDALCO.NS": 1400,
+    "HINDUNILVR.NS": 300,
+    "ICICIBANK.NS": 700,
+    "ICICIGI.NS": 325,
+    "INDHOTEL.NS": 1000,
+    "INDUSINDBK.NS": 500,
+    "INFY.NS": 400,
+    "ITC.NS": 1600,
+    "JSWSTEEL.NS": 675,
+    "KOTAKBANK.NS": 400,
+    "LICI.NS": 700,
+    "LT.NS": 150,
+    "M&M.NS": 200,
+    "MARUTI.NS": 50,
+    "MAXHEALTH.NS": 525,
+    "MAZDOCK.NS": 325,
+    "NTPC.NS": 1500,
+    "ONGC.NS": 2250,
+    "PERSISTENT.NS": 100,
+    "PGEL.NS": 700,
+    "PIDILITIND.NS": 250,
+    "PNB.NS": 8000,
+    "POWERGRID.NS": 1900,
+    "RELIANCE.NS": 500,
+    "SBIN.NS": 750,
+    "SHREECEM.NS": 25,
+    "SUNPHARMA.NS": 350,
+    "TATACONSUM.NS": 550,
+    "TATAMOTORS.NS": 550,
+    "TATAPOWER.NS": 1450,
+    "TATASTEEL.NS": 5500,
+    "TCS.NS": 175,
+    "TECHM.NS": 600,
+    "TITAN.NS": 175,
+    "TRENT.NS": 100,
+    "ULTRACEMCO.NS": 100,
+    "WIPRO.NS": 3000,
+}
+
+
+def get_nse_lot_size(symbol: str, spot_price: float) -> int:
+    if symbol in NSE_LOT_SIZES:
+        return NSE_LOT_SIZES[symbol]
+    # Standard SEBI F&O contract notional (~INR 6.5L) fallback rounded to multiple of 25
+    approx = round((650000.0 / max(20.0, spot_price)) / 25.0) * 25
+    return int(max(25, approx))
+
+
+def _fmt_strike(val: float) -> float:
+    r = round(val, 2)
+    return int(r) if abs(r - round(r)) < 1e-6 else r
+
+
+def compute_option_entry_plan(
+    symbol: str,
+    current_vwap: float,
+    spot_close: float,
+    pivots: Dict[str, float],
+    mode: str,
+    prev_range: Optional[float] = None,
+    groww_chain: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    is_bullish = mode != "bearish"
+    pivot_items = [
+        ("S3", pivots["s3"]),
+        ("S2", pivots["s2"]),
+        ("S1", pivots["s1"]),
+        ("PP", pivots["pp"]),
+        ("R1", pivots["r1"]),
+        ("R2", pivots["r2"]),
+        ("R3", pivots["r3"]),
+    ]
+
+    nearest_p_name, nearest_p_val = min(pivot_items, key=lambda kv: abs(current_vwap - kv[1]))
+    pivot_dist_pct = round(abs(current_vwap - nearest_p_val) / current_vwap * 100.0, 2) if current_vwap else 0.0
+    vwap_pivot_near = pivot_dist_pct <= 0.75
+
+    # Entry is at VWAP; when VWAP & Pivot are both near (<= 0.75%), they act together as Support (Bullish) or Resistance (Bearish)
+    entry_spot = round(current_vwap if current_vwap > 0 else spot_close, 2)
+    entry_zone_low = round(min(entry_spot, nearest_p_val), 2) if vwap_pivot_near else entry_spot
+    entry_zone_high = round(max(entry_spot, nearest_p_val), 2) if vwap_pivot_near else entry_spot
+
+    if is_bullish:
+        support_role_label = (
+            f"Dual Support: VWAP + {nearest_p_name}" if vwap_pivot_near else "VWAP Support"
+        )
+    else:
+        support_role_label = (
+            f"Dual Resistance: VWAP + {nearest_p_name}" if vwap_pivot_near else "VWAP Resistance"
+        )
+
+    step = get_nse_strike_step(symbol, spot_close if spot_close > 0 else entry_spot)
+    atm_ref = spot_close if spot_close > 0 else entry_spot
+    vwap_raw = round(entry_spot / step) * step
+    chain_strikes = (groww_chain or {}).get("strikes") or []
+
+    if chain_strikes:
+        atm_strike = _fmt_strike(min(chain_strikes, key=lambda s: abs(s - atm_ref)))
+        ce_cands = [s for s in chain_strikes if s > vwap_raw]
+        pe_cands = [s for s in chain_strikes if s < vwap_raw]
+        next_ce_strike = _fmt_strike(ce_cands[0]) if ce_cands else _fmt_strike(vwap_raw + step)
+        next_pe_strike = _fmt_strike(pe_cands[-1]) if pe_cands else _fmt_strike(vwap_raw - step)
+    else:
+        atm_raw = round(atm_ref / step) * step
+        atm_strike = _fmt_strike(atm_raw)
+        next_ce_strike = _fmt_strike(vwap_raw + step)   # 1 strike OTM above VWAP for CE
+        next_pe_strike = _fmt_strike(vwap_raw - step)   # 1 strike OTM below VWAP for PE
+
+    # 1st Target = Next Fibonacci Pivot Point strictly beyond Entry (and beyond the Support/Resistance Pivot if both are near)
+    rng_est = prev_range if (prev_range and prev_range > 0) else max(1.0, pivots["r3"] - pivots["pp"])
+    bullish_floor = max(entry_spot, nearest_p_val) if vwap_pivot_near else entry_spot
+    bearish_ceiling = min(entry_spot, nearest_p_val) if vwap_pivot_near else entry_spot
+
+    if is_bullish:
+        ordered_up = [
+            ("S3", pivots["s3"]),
+            ("S2", pivots["s2"]),
+            ("S1", pivots["s1"]),
+            ("PP", pivots["pp"]),
+            ("R1", pivots["r1"]),
+            ("R2", pivots["r2"]),
+            ("R3", pivots["r3"]),
+            ("R4", round(pivots["pp"] + 1.618 * rng_est, 2)),
+        ]
+        cand_targets = [
+            {
+                "label": name,
+                "price": round(val, 2),
+                "distancePct": round(((val - entry_spot) / entry_spot) * 100.0, 2),
+            }
+            for name, val in ordered_up
+            if (not vwap_pivot_near or name != nearest_p_name) and val > bullish_floor * 1.002
+        ]
+    else:
+        ordered_down = [
+            ("R3", pivots["r3"]),
+            ("R2", pivots["r2"]),
+            ("R1", pivots["r1"]),
+            ("PP", pivots["pp"]),
+            ("S1", pivots["s1"]),
+            ("S2", pivots["s2"]),
+            ("S3", pivots["s3"]),
+            ("S4", round(pivots["pp"] - 1.618 * rng_est, 2)),
+        ]
+        cand_targets = [
+            {
+                "label": name,
+                "price": round(val, 2),
+                "distancePct": round(((entry_spot - val) / entry_spot) * 100.0, 2),
+            }
+            for name, val in ordered_down
+            if (not vwap_pivot_near or name != nearest_p_name) and val < bearish_ceiling * 0.998
+        ]
+
+    if not cand_targets:
+        fallback_px = round(entry_spot * (1.012 if is_bullish else 0.988), 2)
+        cand_targets = [{"label": "Fib Ext", "price": fallback_px, "distancePct": 1.2}]
+
+    first_target = cand_targets[0]
+    chain_lot = int((groww_chain or {}).get("lotSize") or 0)
+    lot_size = chain_lot if chain_lot > 0 else get_nse_lot_size(symbol, atm_ref)
+
+    return {
+        "entrySpotValue": entry_spot,
+        "vwapEntry": round(current_vwap, 2),
+        "pivotEntryName": nearest_p_name,
+        "pivotEntryPrice": round(nearest_p_val, 2),
+        "pivotDistancePct": pivot_dist_pct,
+        "vwapPivotNear": vwap_pivot_near,
+        "supportRoleLabel": support_role_label,
+        "entryZoneLow": entry_zone_low,
+        "entryZoneHigh": entry_zone_high,
+        "strikeStep": _fmt_strike(step),
+        "lotSize": lot_size,
+        "atmStrike": atm_strike,
+        "nextAtmCeStrike": next_ce_strike,
+        "nextAtmPeStrike": next_pe_strike,
+        "itmCeStrike": next_pe_strike,
+        "itmPeStrike": next_ce_strike,
+        "recommendedContract": f"{next_ce_strike} CE" if is_bullish else f"{next_pe_strike} PE",
+        "firstTarget": first_target,
+        "targets": cand_targets[:3],
+    }
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def compute_realized_hv(daily_bars: List[Dict[str, Any]]) -> float:
+    closes = [b["close"] for b in daily_bars[-22:] if b.get("close", 0) > 0]
+    if len(closes) < 5:
+        return 0.28
+    rets = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i - 1] > 0]
+    if len(rets) < 3:
+        return 0.28
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / max(1, len(rets) - 1)
+    hv = math.sqrt(var) * math.sqrt(252.0)
+    return round(min(0.85, max(0.18, hv)), 4)
+
+
+def _last_tuesday_of_month(year: int, month: int) -> date:
+    last_day = calendar.monthrange(year, month)[1]
+    d = date(year, month, last_day)
+    while d.weekday() != 1:  # 1 = Tuesday (NSE F&O expiry day since Sept 2025)
+        d -= timedelta(days=1)
+    return d
+
+
+def resolve_active_nse_expiry(symbol: str, session_date_str: str) -> Dict[str, Any]:
+    """
+    Resolve active NSE option contract expiry from the trading session date.
+    If the current contract expiry has already passed (or market closed on expiry day >= 15:30 IST),
+    automatically roll over to the NEXT active expiry so option premiums and DTE match brokers.
+    - NIFTY (^NSEI): Weekly Tuesday expiry.
+    - Equity F&O & BANKNIFTY (^NSEBANK): Monthly last-Tuesday expiry.
+    """
+    try:
+        sess_date = datetime.strptime(session_date_str[:10], "%Y-%m-%d").date()
+    except Exception:
+        sess_date = datetime.now(IST_TZ).date()
+
+    now_ist = datetime.now(IST_TZ)
+    is_today_post_close = (sess_date == now_ist.date()) and (
+        now_ist.hour > 15 or (now_ist.hour == 15 and now_ist.minute >= 30)
+    )
+
+    is_weekly_index = symbol == "^NSEI"
+    if is_weekly_index:
+        days_until_tue = (1 - sess_date.weekday()) % 7
+        cur_exp = sess_date + timedelta(days=days_until_tue)
+        rolled = False
+        if sess_date > cur_exp or (sess_date == cur_exp and is_today_post_close):
+            active_exp = cur_exp + timedelta(days=7)
+            rolled = True
+        else:
+            active_exp = cur_exp
+    else:
+        cur_month_exp = _last_tuesday_of_month(sess_date.year, sess_date.month)
+        if sess_date > cur_month_exp or (sess_date == cur_month_exp and is_today_post_close):
+            next_year = sess_date.year + (1 if sess_date.month == 12 else 0)
+            next_month = 1 if sess_date.month == 12 else sess_date.month + 1
+            active_exp = _last_tuesday_of_month(next_year, next_month)
+            rolled = True
+        else:
+            active_exp = cur_month_exp
+            rolled = False
+
+    dte_days = max(0, (active_exp - sess_date).days)
+    return {
+        "expiryDate": active_exp.strftime("%Y-%m-%d"),
+        "expiryLabel": active_exp.strftime("%d %b").upper(),
+        "expiryMonth": active_exp.strftime("%b").upper(),
+        "dteDays": dte_days,
+        "rolledToNextExpiry": rolled,
+        "cycle": "Weekly" if is_weekly_index else "Monthly",
+    }
+
+
+def bsm_option_price(spot: float, strike: float, opt_type: str, sigma: float, t_years: float = 7.0 / 365.0, r: float = 0.065) -> Tuple[float, float]:
+    if spot <= 0 or strike <= 0 or sigma <= 0 or t_years <= 0:
+        intrinsic = max(0.05, spot - strike) if opt_type == "CE" else max(0.05, strike - spot)
+        return (round(intrinsic, 2), 0.5 if opt_type == "CE" else -0.5)
+    sqrt_t = math.sqrt(t_years)
+    d1 = (math.log(spot / strike) + (r + 0.5 * sigma * sigma) * t_years) / (sigma * sqrt_t)
+    d2 = d1 - sigma * sqrt_t
+    disc = math.exp(-r * t_years)
+    if opt_type == "CE":
+        px = spot * _norm_cdf(d1) - strike * disc * _norm_cdf(d2)
+        delta = _norm_cdf(d1)
+    else:
+        px = strike * disc * _norm_cdf(-d2) - spot * _norm_cdf(-d1)
+        delta = _norm_cdf(d1) - 1.0
+    return (round(max(0.15, px), 2), round(delta, 2))
+
+
+def solve_implied_vol(
+    target_ltp: float,
+    spot: float,
+    strike: float,
+    opt_type: str,
+    t_years: float,
+    fallback_sigma: float = 0.28,
+) -> float:
+    if target_ltp <= 0 or spot <= 0 or strike <= 0 or t_years <= 0:
+        return fallback_sigma
+    intrinsic = max(0.0, spot - strike) if opt_type == "CE" else max(0.0, strike - spot)
+    if target_ltp <= intrinsic + 0.05:
+        return fallback_sigma
+    lo, hi = 0.08, 1.50
+    for _ in range(24):
+        mid = 0.5 * (lo + hi)
+        px, _ = bsm_option_price(spot, strike, opt_type, mid, t_years)
+        if px < target_ltp:
+            lo = mid
+        else:
+            hi = mid
+    return round(0.5 * (lo + hi), 4)
+
+
+NSE_1H_SLOTS = ("09:15", "10:15", "11:15", "12:15", "13:15", "14:15", "15:15")
+
+
+def _resolve_signal_and_wait_slots(signal_slot: Optional[str]) -> Tuple[str, str, Optional[str]]:
+    """
+    Given completed F&O Scanner candle slot (e.g. '09:15', '10:15'), return:
+    (normalized_signal_slot, min_entry_hhmm, next_wait_slot_label_or_None).
+    - '09:15' -> wait for >= '10:15' ('10:15')
+    - '10:15' -> wait for >= '11:15' ('11:15')
+    - '15:15' -> no future intraday bar in same session ('15:31', None)
+    """
+    s = str(signal_slot or "09:15").strip()
+    if s not in NSE_1H_SLOTS:
+        s = "09:15"
+    idx = NSE_1H_SLOTS.index(s)
+    if idx + 1 < len(NSE_1H_SLOTS):
+        nxt = NSE_1H_SLOTS[idx + 1]
+        return (s, nxt, nxt)
+    return (s, "15:31", None)
+
+
+def build_option_contract_chart(
+    contract_key: str,
+    strike: float,
+    opt_type: str,
+    strike_label: str,
+    spot_bars: List[Dict[str, Any]],
+    entry_spot: float,
+    target1_spot: float,
+    spot_sl_level: float,
+    hv: float,
+    lot_size: int = 1,
+    prev_daily: Optional[Dict[str, Any]] = None,
+    symbol: str = "",
+    expiry_info: Optional[Dict[str, Any]] = None,
+    groww_chain: Optional[Dict[str, Any]] = None,
+    use_cache: bool = True,
+    live_poll: bool = False,
+    current_spot: Optional[float] = None,
+    signal_slot: str = "09:15",
+    fetch_5m: bool = True,
+) -> Dict[str, Any]:
+    sess_str = spot_bars[-1]["date"] if spot_bars else datetime.now(IST_TZ).strftime("%Y-%m-%d")
+    if expiry_info is None:
+        expiry_info = resolve_active_nse_expiry(symbol, sess_str)
+    base_dte = max(0.35, float(expiry_info.get("dteDays", 7)))
+
+    live_contract = (groww_chain or {}).get("contracts", {}).get(
+        f"{_fmt_strike(strike)}|{opt_type}"
+    )
+    spot_ref = float(current_spot) if current_spot and current_spot > 0 else float(spot_bars[-1]["close"])
+    sigma_used = hv
+    if live_contract and float(live_contract.get("ltp") or 0) > 0:
+        sigma_used = solve_implied_vol(
+            float(live_contract["ltp"]),
+            spot_ref,
+            float(strike),
+            opt_type,
+            base_dte / 365.0,
+            fallback_sigma=hv,
+        )
+
+    raw_opt_bars: List[Dict[str, Any]] = []
+    real_prev_opt_daily: Optional[Dict[str, float]] = None
+    price_source = "BSM Model"
+
+    if live_contract and live_contract.get("contractId"):
+        g_opt_bars = fetch_groww_option_hourly(
+            live_contract["contractId"],
+            use_cache=use_cache,
+            ttl_seconds=16 if live_poll else 22,
+        )
+        if g_opt_bars:
+            sess_opt_bars = [dict(b) for b in g_opt_bars if b["date"] == sess_str]
+            prev_opt_bars = [b for b in g_opt_bars if b["date"] < sess_str]
+            if prev_opt_bars:
+                prev_opt_date = prev_opt_bars[-1]["date"]
+                prev_day_bars = [b for b in prev_opt_bars if b["date"] == prev_opt_date]
+                if prev_day_bars:
+                    real_prev_opt_daily = {
+                        "high": max(float(b["high"]) for b in prev_day_bars),
+                        "low": min(float(b["low"]) for b in prev_day_bars),
+                        "close": float(prev_day_bars[-1]["close"]),
+                    }
+            if sess_opt_bars:
+                live_ltp = float(live_contract.get("ltp") or 0.0)
+                if live_ltp > 0:
+                    sess_opt_bars[-1]["close"] = round(live_ltp, 2)
+                    sess_opt_bars[-1]["high"] = round(max(float(sess_opt_bars[-1]["high"]), live_ltp), 2)
+                    sess_opt_bars[-1]["low"] = round(min(float(sess_opt_bars[-1]["low"]), live_ltp), 2)
+                raw_opt_bars = sess_opt_bars
+                price_source = "NSE Live"
+
+    if not raw_opt_bars:
+        for idx, sb in enumerate(spot_bars):
+            # Intraday time-decay progression from 09:15 to 15:15 relative to active NSE expiry DTE
+            t_bar = max(0.08 / 365.0, (base_dte - idx * 0.08) / 365.0)
+            o_px, _ = bsm_option_price(sb["open"], strike, opt_type, sigma_used, t_bar)
+            c_px, _ = bsm_option_price(sb["close"], strike, opt_type, sigma_used, t_bar)
+            if opt_type == "CE":
+                h_px, _ = bsm_option_price(sb["high"], strike, opt_type, sigma_used, t_bar)
+                l_px, _ = bsm_option_price(sb["low"], strike, opt_type, sigma_used, t_bar)
+            else:
+                h_px, _ = bsm_option_price(sb["low"], strike, opt_type, sigma_used, t_bar)
+                l_px, _ = bsm_option_price(sb["high"], strike, opt_type, sigma_used, t_bar)
+
+            hi = round(max(o_px, c_px, h_px, l_px), 2)
+            lo = round(min(o_px, c_px, h_px, l_px), 2)
+            raw_opt_bars.append(
+                {
+                    "ts": sb["ts"],
+                    "date": sb["date"],
+                    "hhmm": sb["hhmm"],
+                    "time": sb["time"],
+                    "open": o_px,
+                    "high": hi,
+                    "low": lo,
+                    "close": c_px,
+                    "volume": sb.get("volume", 0),
+                }
+            )
+        if live_contract and float(live_contract.get("ltp") or 0) > 0 and raw_opt_bars:
+            live_ltp = round(float(live_contract["ltp"]), 2)
+            raw_opt_bars[-1]["close"] = live_ltp
+            raw_opt_bars[-1]["high"] = round(max(raw_opt_bars[-1]["high"], live_ltp), 2)
+            raw_opt_bars[-1]["low"] = round(min(raw_opt_bars[-1]["low"], live_ltp), 2)
+            price_source = "NSE Live LTP"
+
+    sig_slot_norm, min_entry_hhmm, next_wait_slot = _resolve_signal_and_wait_slots(signal_slot)
+    opt_vwap_bars = compute_vwap_with_angle(raw_opt_bars, norm_pct=2.0)
+    first_bar = opt_vwap_bars[0]
+    candle_1015 = next((b for b in opt_vwap_bars if b["hhmm"] == "10:15"), None)
+    next_wait_bar = next((b for b in opt_vwap_bars if b["hhmm"] >= min_entry_hhmm), None)
+    ref_bar = next_wait_bar or candle_1015 or opt_vwap_bars[-1]
+    last_bar = opt_vwap_bars[-1]
+
+    _, delta_now = bsm_option_price(spot_ref, strike, opt_type, sigma_used, base_dte / 365.0)
+    spot_sl_prem, _ = bsm_option_price(spot_sl_level, strike, opt_type, sigma_used, max(0.15, base_dte - 0.15) / 365.0)
+
+    # Option Chart VWAP Entry (evaluated from post-signal candle onwards; Bearish Futures overrides with 1H breakout)
+    vwap_entry_prem = round(ref_bar["vwap"], 2)
+
+    # Compute Option Chart Fibonacci Pivots:
+    # Prefer Previous Day's real exchange option range when strike traded in-range yesterday;
+    # fall back to 09:15 1H Opening Range when a gap/trend move brought a fresh strike into ATM range.
+    piv_0915 = compute_fibonacci_pivots(first_bar["high"], first_bar["low"], first_bar["close"])
+    rng_0915 = max(0.5, first_bar["high"] - first_bar["low"])
+    opt_pivots = piv_0915
+    piv_rng = rng_0915
+    pivots_basis = "09:15 1H Range"
+
+    if real_prev_opt_daily is not None:
+        p_h = real_prev_opt_daily["high"]
+        p_l = real_prev_opt_daily["low"]
+        p_c = real_prev_opt_daily["close"]
+        piv_prev = compute_fibonacci_pivots(p_h, p_l, p_c)
+        if piv_prev["s2"] > 0.25 and piv_prev["r3"] > vwap_entry_prem * 1.15 and piv_prev["s2"] <= vwap_entry_prem <= piv_prev["r2"]:
+            opt_pivots = piv_prev
+            piv_rng = max(0.5, p_h - p_l)
+            pivots_basis = "Previous Day"
+    elif prev_daily is not None:
+        prev_t = (base_dte + 1.0) / 365.0
+        if opt_type == "CE":
+            p_h, _ = bsm_option_price(prev_daily["high"], strike, "CE", sigma_used, prev_t)
+            p_l, _ = bsm_option_price(prev_daily["low"], strike, "CE", sigma_used, prev_t)
+            p_c, _ = bsm_option_price(prev_daily["close"], strike, "CE", sigma_used, prev_t)
+        else:
+            p_h, _ = bsm_option_price(prev_daily["low"], strike, "PE", sigma_used, prev_t)
+            p_l, _ = bsm_option_price(prev_daily["high"], strike, "PE", sigma_used, prev_t)
+            p_c, _ = bsm_option_price(prev_daily["close"], strike, "PE", sigma_used, prev_t)
+        piv_prev = compute_fibonacci_pivots(p_h, p_l, p_c)
+        if piv_prev["s2"] > 0.25 and piv_prev["r3"] > vwap_entry_prem * 1.15 and piv_prev["s2"] <= vwap_entry_prem <= piv_prev["r2"]:
+            opt_pivots = piv_prev
+            piv_rng = max(0.5, p_h - p_l)
+            pivots_basis = "Previous Day"
+
+    # Build ordered Fibonacci ladder including R4/R5 extensions so 3 targets are always available
+    fib_ladder: List[Tuple[str, float]] = [
+        ("S3", opt_pivots["s3"]),
+        ("S2", opt_pivots["s2"]),
+        ("S1", opt_pivots["s1"]),
+        ("PP", opt_pivots["pp"]),
+        ("R1", opt_pivots["r1"]),
+        ("R2", opt_pivots["r2"]),
+        ("R3", opt_pivots["r3"]),
+        ("R4", round(opt_pivots["pp"] + 1.618 * piv_rng, 2)),
+        ("R5", round(opt_pivots["pp"] + 2.618 * piv_rng, 2)),
+    ]
+    fib_ladder = [(lbl, round(px, 2)) for lbl, px in fib_ladder if px >= 0.2]
+
+    # Fib Pivot line AT or BELOW Option VWAP acts as alternative entry / support
+    below_levels = [(lbl, px) for lbl, px in fib_ladder if px <= vwap_entry_prem * 1.005]
+    if below_levels:
+        sup_lbl, sup_px = max(below_levels, key=lambda kv: kv[1])
+    else:
+        sup_lbl, sup_px = ("09:15 Low", round(first_bar["low"], 2))
+
+    support_pivot = {
+        "label": sup_lbl,
+        "price": round(sup_px, 2),
+        "distancePct": round(((vwap_entry_prem - sup_px) / max(0.1, vwap_entry_prem)) * 100.0, 2),
+    }
+    entry_zone_low = round(min(vwap_entry_prem, sup_px), 2)
+    entry_zone_high = round(max(vwap_entry_prem, sup_px), 2)
+
+    # Next 3 Option Fibonacci Pivot levels strictly ABOVE Option VWAP Entry
+    above_levels = [(lbl, px) for lbl, px in fib_ladder if px > vwap_entry_prem * 1.02]
+    while len(above_levels) < 3:
+        last_px = above_levels[-1][1] if above_levels else vwap_entry_prem
+        ext_idx = len(above_levels) + 1
+        above_levels.append((f"Ext+{ext_idx}", round(last_px + max(1.0, 0.382 * piv_rng), 2)))
+
+    # Check post-entry option chart high (from 10:15 candle onwards) to mark triggered targets & active TSL
+    ref_idx = next((i for i, b in enumerate(opt_vwap_bars) if b["ts"] == ref_bar["ts"]), 0)
+    post_entry_bars = opt_vwap_bars[ref_idx:]
+    max_post_high = max((b["high"] for b in post_entry_bars), default=last_bar["high"])
+
+    three_raw = above_levels[:3]
+    opt_targets: List[Dict[str, Any]] = []
+    # Trailing Stop Loss (TSL) ladder:
+    # - T1 hit -> trail SL up to Option VWAP / Support Fib below T1
+    # - T2 hit -> trail SL up to T1 (the Fib line directly below T2)
+    # - T3 hit -> trail SL up to T2 (the Fib line directly below T3)
+    tsl_refs: List[Tuple[str, float]] = [
+        (f"VWAP / {sup_lbl}", vwap_entry_prem),
+        (three_raw[0][0], three_raw[0][1]),
+        (three_raw[1][0], three_raw[1][1]),
+    ]
+
+    for idx, (t_lbl, t_px) in enumerate(three_raw):
+        tsl_lbl, tsl_px = tsl_refs[idx]
+        hit = max_post_high >= t_px
+        opt_targets.append(
+            {
+                "step": idx + 1,
+                "label": t_lbl,
+                "price": round(t_px, 2),
+                "distancePct": round(((t_px - vwap_entry_prem) / max(0.1, vwap_entry_prem)) * 100.0, 2),
+                "profitPerLot": round(max(0.0, t_px - vwap_entry_prem) * lot_size, 2),
+                "tslLabel": tsl_lbl,
+                "tslPrice": round(tsl_px, 2),
+                "hit": hit,
+            }
+        )
+
+    if opt_targets[2]["hit"]:
+        active_tsl = {
+            "price": opt_targets[2]["tslPrice"],
+            "label": f"{opt_targets[2]['tslLabel']} (Locked T2)",
+            "stage": 3,
+            "reason": f"T3 ({opt_targets[2]['label']} ₹{opt_targets[2]['price']}) hit — Trail SL to {opt_targets[2]['tslLabel']} (₹{opt_targets[2]['tslPrice']})",
+        }
+    elif opt_targets[1]["hit"]:
+        active_tsl = {
+            "price": opt_targets[1]["tslPrice"],
+            "label": f"{opt_targets[1]['tslLabel']} (Locked T1)",
+            "stage": 2,
+            "reason": f"T2 ({opt_targets[1]['label']} ₹{opt_targets[1]['price']}) hit — Trail SL to {opt_targets[1]['tslLabel']} (₹{opt_targets[1]['tslPrice']})",
+        }
+    elif opt_targets[0]["hit"]:
+        active_tsl = {
+            "price": opt_targets[0]["tslPrice"],
+            "label": "Option VWAP (Breakeven)",
+            "stage": 1,
+            "reason": f"T1 ({opt_targets[0]['label']} ₹{opt_targets[0]['price']}) hit — Trail SL to Entry VWAP (₹{opt_targets[0]['tslPrice']})",
+        }
+    else:
+        active_tsl = {
+            "price": round(first_bar["low"], 2),
+            "label": "09:15 Low (Initial SL)",
+            "stage": 0,
+            "reason": f"Initial Stop Loss at 09:15 1st Candle Low (₹{first_bar['low']:.2f}); trails to VWAP once T1 hits",
+        }
+
+    entry_prem = vwap_entry_prem
+    target1_prem = opt_targets[0]["price"]
+
+    # Check Option VWAP OR Option Fib Support Pivot strictly in candles AFTER signal_slot (>= min_entry_hhmm)
+    opt_5m_hit_records: List[Tuple[str, str]] = []
+    if fetch_5m and live_contract and live_contract.get("contractId") and next_wait_slot is not None:
+        g_opt_5m = fetch_groww_option_5m(
+            live_contract["contractId"],
+            use_cache=use_cache,
+            ttl_seconds=14 if live_poll else 22,
+        )
+        if g_opt_5m:
+            sess_opt_5m = [
+                dict(b)
+                for b in g_opt_5m
+                if b["date"] == sess_str and "09:15" <= b["hhmm"] <= "15:30"
+            ]
+            if sess_opt_5m:
+                opt_5m_vwap = compute_vwap_with_angle(sess_opt_5m, norm_pct=2.0)
+                sup_px_val = float(support_pivot["price"])
+                for b5 in opt_5m_vwap:
+                    if b5["hhmm"] < min_entry_hhmm:
+                        continue
+                    h_vwap = _touches_level(b5, b5["vwap"], 0.8)
+                    h_piv = sup_px_val > 0 and _touches_level(b5, sup_px_val, 0.8)
+                    if h_vwap and h_piv:
+                        opt_5m_hit_records.append((b5["hhmm"], f"Option VWAP & Fib {sup_lbl}"))
+                    elif h_vwap:
+                        opt_5m_hit_records.append((b5["hhmm"], "Option VWAP"))
+                    elif h_piv:
+                        opt_5m_hit_records.append((b5["hhmm"], f"Option Fib {sup_lbl}"))
+
+    if not opt_5m_hit_records and next_wait_slot is not None:
+        sup_px_val = float(support_pivot["price"])
+        for b1h in opt_vwap_bars:
+            if b1h["hhmm"] < min_entry_hhmm:
+                continue
+            h_vwap = _touches_level(b1h, b1h["vwap"], 1.5)
+            h_piv = sup_px_val > 0 and _touches_level(b1h, sup_px_val, 1.5)
+            if h_vwap and h_piv:
+                opt_5m_hit_records.append((b1h["hhmm"], f"Option VWAP & Fib {sup_lbl}"))
+            elif h_vwap:
+                opt_5m_hit_records.append((b1h["hhmm"], "Option VWAP"))
+            elif h_piv:
+                opt_5m_hit_records.append((b1h["hhmm"], f"Option Fib {sup_lbl}"))
+
+    vwap_hit_times = [rec[0] for rec in opt_5m_hit_records]
+    vwap_hit_at = opt_5m_hit_records[0][0] if opt_5m_hit_records else None
+    vwap_last_hit_at = opt_5m_hit_records[-1][0] if opt_5m_hit_records else None
+    opt_trigger_source = opt_5m_hit_records[0][1] if opt_5m_hit_records else None
+
+    next_slot_bar = next((b for b in opt_vwap_bars if b["hhmm"] == (next_wait_slot or "")), None)
+    sup_px_val = float(support_pivot["price"])
+    touched_1015 = (
+        bool(
+            _touches_level(candle_1015, candle_1015["vwap"], 1.5)
+            or (sup_px_val > 0 and _touches_level(candle_1015, sup_px_val, 1.5))
+        )
+        if (candle_1015 and min_entry_hhmm <= "10:15")
+        else False
+    )
+    touched_current = (
+        bool(vwap_hit_at)
+        or (
+            bool(next_slot_bar)
+            and (
+                _touches_level(last_bar, last_bar["vwap"], 1.5)
+                or (sup_px_val > 0 and _touches_level(last_bar, sup_px_val, 1.5))
+            )
+            and last_bar["hhmm"] >= min_entry_hhmm
+        )
+    )
+    contract_name = f"{strike} {opt_type}"
+
+    capital_per_lot = round(entry_prem * lot_size, 2)
+    sl_risk_per_unit = max(0.0, entry_prem - first_bar["low"])
+    sl_value_per_lot = round(sl_risk_per_unit * lot_size, 2)
+    target_profit_per_lot = round(max(0.0, target1_prem - entry_prem) * lot_size, 2)
+
+    return {
+        "key": contract_key,
+        "contract": contract_name,
+        "contractId": live_contract.get("contractId") if live_contract else None,
+        "strike": strike,
+        "optionType": opt_type,
+        "strikeLabel": strike_label,
+        "lotSize": lot_size,
+        "expiryDate": expiry_info["expiryDate"],
+        "expiryLabel": expiry_info["expiryLabel"],
+        "expiryMonth": expiry_info["expiryMonth"],
+        "dteDays": expiry_info["dteDays"],
+        "rolledToNextExpiry": expiry_info["rolledToNextExpiry"],
+        "impliedVolPct": round(sigma_used * 100.0, 1),
+        "priceSource": price_source,
+        "deltaApprox": delta_now,
+        "firstCandleLow": first_bar["low"],
+        "firstCandleHigh": first_bar["high"],
+        "entryPremium": entry_prem,
+        "vwapEntry": vwap_entry_prem,
+        "currentPremium": last_bar["close"],
+        "currentVwap": last_bar["vwap"],
+        "target1Premium": target1_prem,
+        "spotSlPremium": spot_sl_prem,
+        "capitalPerLot": capital_per_lot,
+        "stopLossValuePerLot": sl_value_per_lot,
+        "targetProfitPerLot": target_profit_per_lot,
+        "pivots": opt_pivots,
+        "pivotsBasis": pivots_basis,
+        "supportPivot": support_pivot,
+        "entryZoneLow": entry_zone_low,
+        "entryZoneHigh": entry_zone_high,
+        "targets": opt_targets,
+        "activeTsl": active_tsl,
+        "signalSlot": sig_slot_norm,
+        "nextWaitSlot": next_wait_slot,
+        "touched1015Vwap": touched_1015,
+        "touchedCurrentVwap": touched_current,
+        "vwapHitAt": vwap_hit_at,
+        "vwapLastHitAt": vwap_last_hit_at,
+        "vwapHitTimes": vwap_hit_times[:8],
+        "triggerSource": opt_trigger_source,
+        "angle1015Deg": ref_bar["vwapAngleDeg"],
+        "angleCurrentDeg": last_bar["vwapAngleDeg"],
+        "bars": opt_vwap_bars,
+    }
+
+
+def _detect_bearish_1h_cross(
+    sym: str,
+    sess_date: str,
+    bars_1h: List[Dict[str, Any]],
+    pe_atm: Dict[str, Any],
+    fallback_low: Optional[float] = None,
+    use_cache: bool = True,
+    live_poll: bool = False,
+) -> Dict[str, Any]:
+    """
+    Wait for the 1st 1H (09:15) candle to complete, then find the exact 5-minute
+    timestamp (>= 10:15) when:
+      1) Spot crosses below 1st 1H candle Low, OR
+      2) ATM PE Option crosses above 1st 1H candle High.
+    Falls back to 1H bars [1:] when 5m intraday history is unavailable.
+    """
+    first_1h_low = (
+        round(float(bars_1h[0]["low"]), 2)
+        if bars_1h
+        else (round(float(fallback_low), 2) if fallback_low is not None else None)
+    )
+    first_1h_low_broken = False
+    first_1h_low_broken_at: Optional[str] = None
+    ttl = 14 if live_poll else 22
+
+    if first_1h_low is not None and bars_1h:
+        spot_5m_raw = fetch_groww_cash_5m(sym, use_cache=use_cache, ttl_seconds=ttl)
+        if not spot_5m_raw:
+            spot_5m_raw = fetch_yahoo_bars(sym, "5m", "5d", use_cache=use_cache, ttl_seconds=ttl)
+        sess_spot_5m = [
+            b
+            for b in (spot_5m_raw or [])
+            if b.get("date") == sess_date and "10:15" <= str(b.get("hhmm", "")) <= "15:30"
+        ]
+        if sess_spot_5m:
+            b5_hit = next((b for b in sess_spot_5m if float(b["low"]) < first_1h_low), None)
+            if b5_hit:
+                first_1h_low_broken = True
+                first_1h_low_broken_at = str(b5_hit["hhmm"])
+        else:
+            b1h_hit = next((b for b in bars_1h[1:] if float(b["low"]) < first_1h_low), None)
+            if b1h_hit:
+                first_1h_low_broken = True
+                first_1h_low_broken_at = str(b1h_hit["hhmm"])
+
+    opt_bars = pe_atm.get("bars") or []
+    opt_first_1h_high = round(float(opt_bars[0]["high"]), 2) if opt_bars else None
+    opt_first_1h_high_broken = False
+    opt_first_1h_high_broken_at: Optional[str] = None
+
+    if opt_first_1h_high is not None and opt_bars:
+        contract_id = pe_atm.get("contractId")
+        sess_opt_5m: List[Dict[str, Any]] = []
+        if contract_id:
+            opt_5m_raw = fetch_groww_option_5m(str(contract_id), use_cache=use_cache, ttl_seconds=ttl)
+            sess_opt_5m = [
+                b
+                for b in (opt_5m_raw or [])
+                if b.get("date") == sess_date and "10:15" <= str(b.get("hhmm", "")) <= "15:30"
+            ]
+        if sess_opt_5m:
+            o5_hit = next((b for b in sess_opt_5m if float(b["high"]) > opt_first_1h_high), None)
+            if o5_hit:
+                opt_first_1h_high_broken = True
+                opt_first_1h_high_broken_at = str(o5_hit["hhmm"])
+        else:
+            o1h_hit = next((b for b in opt_bars[1:] if float(b["high"]) > opt_first_1h_high), None)
+            if o1h_hit:
+                opt_first_1h_high_broken = True
+                opt_first_1h_high_broken_at = str(o1h_hit["hhmm"])
+
+    trigger_times = [t for t in [first_1h_low_broken_at, opt_first_1h_high_broken_at] if t]
+    bf_entry_at = min(trigger_times) if trigger_times else None
+    bf_entry_trigger = (
+        "BOTH"
+        if (first_1h_low_broken and opt_first_1h_high_broken)
+        else "SPOT_1H_LOW"
+        if first_1h_low_broken
+        else "OPT_1H_HIGH"
+        if opt_first_1h_high_broken
+        else None
+    )
+    return {
+        "first1hLow": first_1h_low,
+        "first1hLowBroken": first_1h_low_broken,
+        "first1hLowBrokenAt": first_1h_low_broken_at,
+        "optFirst1hHigh": opt_first_1h_high,
+        "optFirst1hHighBroken": opt_first_1h_high_broken,
+        "optFirst1hHighBrokenAt": opt_first_1h_high_broken_at,
+        "entryReady": first_1h_low_broken or opt_first_1h_high_broken,
+        "entryTriggeredAt": bf_entry_at,
+        "entryTrigger": bf_entry_trigger,
+    }
+
+
+def build_bearish_breakout_option_plan(
+    pe_atm: Dict[str, Any],
+    first_1h_low: Optional[float],
+    first_1h_low_broken: bool,
+    first_1h_low_broken_at: Optional[str],
+    opt_first_1h_high: Optional[float],
+    opt_first_1h_high_broken: bool,
+    opt_first_1h_high_broken_at: Optional[str],
+    hv: float,
+) -> Dict[str, Any]:
+    """
+    Bearish Futures ATM PE plan:
+    Entry is NOT VWAP or Fib — it is strictly triggered by:
+      1) Spot 1st 1H (09:15) Candle Low break, OR
+      2) ATM PE Option 1st 1H (09:15) Candle High break.
+    SL remains 09:15 Option 1H Low, with 3 targets stepped strictly above breakout entry.
+    """
+    opt_bars = pe_atm.get("bars") or []
+    strike = float(pe_atm["strike"])
+    lot_size = int(pe_atm["lotSize"])
+    first_low_sl = round(float(pe_atm["firstCandleLow"]), 2)
+    dte_days = max(0.35, float(pe_atm.get("dteDays") or 7.0))
+    iv_pct = pe_atm.get("impliedVolPct")
+    sigma = max(0.08, float(iv_pct) / 100.0) if iv_pct else hv
+
+    spot_break_opt_prem = (
+        bsm_option_price(float(first_1h_low), strike, "PE", sigma, dte_days / 365.0)[0]
+        if first_1h_low is not None
+        else float(opt_first_1h_high or pe_atm["entryPremium"])
+    )
+    if first_1h_low_broken_at and opt_bars:
+        break_opt_bar = next(
+            (b for b in opt_bars if b.get("hhmm") == first_1h_low_broken_at),
+            None,
+        )
+        if break_opt_bar:
+            bar_lo = float(break_opt_bar["low"])
+            bar_hi = float(break_opt_bar["high"])
+            if bar_hi >= bar_lo > 0:
+                spot_break_opt_prem = round(min(bar_hi, max(bar_lo, float(spot_break_opt_prem))), 2)
+    opt_high_val = float(opt_first_1h_high) if opt_first_1h_high is not None else spot_break_opt_prem
+
+    if opt_first_1h_high_broken and (
+        not first_1h_low_broken
+        or (opt_first_1h_high_broken_at or "99:99") <= (first_1h_low_broken_at or "99:99")
+    ):
+        entry_prem = round(opt_high_val, 2)
+        entry_rule = f"Option 1st 1H High (> ₹{opt_high_val:.2f})"
+    elif first_1h_low_broken and first_1h_low is not None:
+        entry_prem = round(float(spot_break_opt_prem), 2)
+        entry_rule = f"Spot 1st 1H Low (< ₹{float(first_1h_low):.2f})"
+    else:
+        entry_prem = round(opt_high_val, 2)
+        spot_txt = f"₹{float(first_1h_low):.2f}" if first_1h_low is not None else "—"
+        entry_rule = f"Spot 1H Low < {spot_txt} OR Opt 1H High > ₹{opt_high_val:.2f}"
+
+    risk_unit = max(1.0, round(entry_prem - first_low_sl, 2))
+    pivots = pe_atm.get("pivots") or {}
+    piv_levels = [
+        (lbl, round(float(pivots[k]), 2))
+        for lbl, k in [("PP", "pp"), ("R1", "r1"), ("R2", "r2"), ("R3", "r3")]
+        if k in pivots and float(pivots[k]) > entry_prem * 1.02
+    ]
+    rr_levels = [
+        ("T1 (1:1)", round(entry_prem + risk_unit, 2)),
+        ("T2 (1.5R)", round(entry_prem + risk_unit * 1.5, 2)),
+        ("T3 (2R)", round(entry_prem + risk_unit * 2.0, 2)),
+    ]
+    chosen_levels = piv_levels[:3]
+    for fallback_lbl, fallback_px in rr_levels:
+        if len(chosen_levels) >= 3:
+            break
+        prev_max = chosen_levels[-1][1] if chosen_levels else entry_prem
+        px = round(max(fallback_px, prev_max + max(0.75, risk_unit * 0.5)), 2)
+        chosen_levels.append((fallback_lbl, px))
+
+    trigger_times = [t for t in [first_1h_low_broken_at, opt_first_1h_high_broken_at] if t]
+    earliest_time = min(trigger_times) if trigger_times else None
+    post_bars = (
+        [b for b in opt_bars[1:] if earliest_time is None or b["hhmm"] >= earliest_time]
+        if len(opt_bars) > 1
+        else opt_bars
+    )
+    max_post_high = max((float(b["high"]) for b in post_bars), default=float(pe_atm["currentPremium"]))
+
+    tsl_refs = [
+        ("1H Breakout Entry", entry_prem),
+        (chosen_levels[0][0], chosen_levels[0][1]),
+        (chosen_levels[1][0], chosen_levels[1][1]),
+    ]
+    bf_targets: List[Dict[str, Any]] = []
+    for idx, (t_lbl, t_px) in enumerate(chosen_levels[:3]):
+        tsl_lbl, tsl_px = tsl_refs[idx]
+        bf_targets.append(
+            {
+                "step": idx + 1,
+                "label": t_lbl,
+                "price": round(t_px, 2),
+                "distancePct": round(((t_px - entry_prem) / max(0.1, entry_prem)) * 100.0, 2),
+                "profitPerLot": round(max(0.0, t_px - entry_prem) * lot_size, 2),
+                "tslLabel": tsl_lbl,
+                "tslPrice": round(tsl_px, 2),
+                "hit": max_post_high >= t_px,
+            }
+        )
+
+    if bf_targets[2]["hit"]:
+        active_tsl = {
+            "price": bf_targets[2]["tslPrice"],
+            "label": f"{bf_targets[2]['tslLabel']} (Locked T2)",
+            "stage": 3,
+            "reason": f"T3 ({bf_targets[2]['label']} ₹{bf_targets[2]['price']}) hit — Trail SL to {bf_targets[2]['tslLabel']} (₹{bf_targets[2]['tslPrice']})",
+        }
+    elif bf_targets[1]["hit"]:
+        active_tsl = {
+            "price": bf_targets[1]["tslPrice"],
+            "label": f"{bf_targets[1]['tslLabel']} (Locked T1)",
+            "stage": 2,
+            "reason": f"T2 ({bf_targets[1]['label']} ₹{bf_targets[1]['price']}) hit — Trail SL to {bf_targets[1]['tslLabel']} (₹{bf_targets[1]['tslPrice']})",
+        }
+    elif bf_targets[0]["hit"]:
+        active_tsl = {
+            "price": bf_targets[0]["tslPrice"],
+            "label": "1H Entry (Breakeven)",
+            "stage": 1,
+            "reason": f"T1 ({bf_targets[0]['label']} ₹{bf_targets[0]['price']}) hit — Trail SL to Entry (₹{bf_targets[0]['tslPrice']})",
+        }
+    else:
+        active_tsl = {
+            "price": first_low_sl,
+            "label": "09:15 Option Low (Initial SL)",
+            "stage": 0,
+            "reason": f"Initial SL at 09:15 Option 1H Low (₹{first_low_sl:.2f}); trails to Entry once T1 hits",
+        }
+
+    capital_per_lot = round(entry_prem * lot_size, 2)
+    sl_risk_per_unit = round(max(0.0, entry_prem - first_low_sl), 2)
+    sl_value_per_lot = round(sl_risk_per_unit * lot_size, 2)
+
+    return {
+        "entryPremium": entry_prem,
+        "entryRule": entry_rule,
+        "firstCandleLowSl": first_low_sl,
+        "riskPerUnit": sl_risk_per_unit,
+        "capitalPerLot": capital_per_lot,
+        "stopLossValuePerLot": sl_value_per_lot,
+        "targets": bf_targets,
+        "target1Label": bf_targets[0]["label"],
+        "target1Price": bf_targets[0]["price"],
+        "target1ProfitPerLot": bf_targets[0]["profitPerLot"],
+        "target3Label": bf_targets[2]["label"],
+        "target3Price": bf_targets[2]["price"],
+        "target3ProfitPerLot": bf_targets[2]["profitPerLot"],
+        "activeTsl": active_tsl,
+    }
+
+
+def enrich_bars(bars: List[Dict[str, Any]], sma_period: int = 20, rsi_period: int = 14) -> List[Dict[str, Any]]:
+    closes = [b["close"] for b in bars]
+    smas = compute_sma_series(closes, sma_period)
+    rsis = compute_wilder_rsi_series(closes, rsi_period)
+    enriched: List[Dict[str, Any]] = []
+    for i, bar in enumerate(bars):
+        enriched.append(
+            {
+                **bar,
+                "sma": round(smas[i], 2) if smas[i] is not None else None,
+                "rsi": round(rsis[i], 2) if rsis[i] is not None else None,
+            }
+        )
+    return enriched
+
+
+def evaluate_rule_snapshot(
+    daily_enriched: List[Dict[str, Any]],
+    hourly_enriched: List[Dict[str, Any]],
+    mode: str,
+    enabled_rules: Dict[str, bool],
+) -> Optional[Dict[str, Any]]:
+    if len(daily_enriched) < 22 or len(hourly_enriched) < 22:
+        return None
+    d_last = daily_enriched[-1]
+    h_last = hourly_enriched[-1]
+    if d_last["sma"] is None or d_last["rsi"] is None:
+        return None
+    if h_last["sma"] is None or h_last["rsi"] is None:
+        return None
+
+    d_close = d_last["close"]
+    h_close = h_last["close"]
+    is_bullish = mode != "bearish"
+
+    if is_bullish:
+        d_prev_refs = [daily_enriched[-1 - k]["high"] for k in range(1, 6)]
+        h_prev_refs = [hourly_enriched[-1 - k]["high"] for k in range(1, 6)]
+        rsi_target = 60.0
+        rule_checks: Dict[str, Dict[str, Any]] = {
+            "daily_sma": {"passed": d_close > d_last["sma"], "actual": d_close, "target": d_last["sma"], "op": ">"},
+            "daily_bar_1": {"passed": d_close > d_prev_refs[0], "actual": d_close, "target": d_prev_refs[0], "op": ">"},
+            "daily_bar_2": {"passed": d_close > d_prev_refs[1], "actual": d_close, "target": d_prev_refs[1], "op": ">"},
+            "daily_bar_3": {"passed": d_close > d_prev_refs[2], "actual": d_close, "target": d_prev_refs[2], "op": ">"},
+            "daily_bar_4": {"passed": d_close > d_prev_refs[3], "actual": d_close, "target": d_prev_refs[3], "op": ">"},
+            "daily_bar_5": {"passed": d_close > d_prev_refs[4], "actual": d_close, "target": d_prev_refs[4], "op": ">"},
+            "hourly_sma": {"passed": h_close > h_last["sma"], "actual": h_close, "target": h_last["sma"], "op": ">"},
+            "hourly_bar_1": {"passed": h_close > h_prev_refs[0], "actual": h_close, "target": h_prev_refs[0], "op": ">"},
+            "hourly_bar_2": {"passed": h_close > h_prev_refs[1], "actual": h_close, "target": h_prev_refs[1], "op": ">"},
+            "hourly_bar_3": {"passed": h_close > h_prev_refs[2], "actual": h_close, "target": h_prev_refs[2], "op": ">"},
+            "hourly_bar_4": {"passed": h_close > h_prev_refs[3], "actual": h_close, "target": h_prev_refs[3], "op": ">"},
+            "hourly_bar_5": {"passed": h_close > h_prev_refs[4], "actual": h_close, "target": h_prev_refs[4], "op": ">"},
+            "daily_rsi": {"passed": d_last["rsi"] > rsi_target, "actual": d_last["rsi"], "target": rsi_target, "op": ">"},
+            "hourly_rsi": {"passed": h_last["rsi"] > rsi_target, "actual": h_last["rsi"], "target": rsi_target, "op": ">"},
+        }
+        d_ref_extreme = round(max(d_prev_refs), 2)
+        h_ref_extreme = round(max(h_prev_refs), 2)
+    else:
+        d_prev_refs = [daily_enriched[-1 - k]["low"] for k in range(1, 6)]
+        h_prev_refs = [hourly_enriched[-1 - k]["low"] for k in range(1, 6)]
+        rsi_target = 40.0
+        rule_checks = {
+            "daily_sma": {"passed": d_close < d_last["sma"], "actual": d_close, "target": d_last["sma"], "op": "<"},
+            "daily_bar_1": {"passed": d_close < d_prev_refs[0], "actual": d_close, "target": d_prev_refs[0], "op": "<"},
+            "daily_bar_2": {"passed": d_close < d_prev_refs[1], "actual": d_close, "target": d_prev_refs[1], "op": "<"},
+            "daily_bar_3": {"passed": d_close < d_prev_refs[2], "actual": d_close, "target": d_prev_refs[2], "op": "<"},
+            "daily_bar_4": {"passed": d_close < d_prev_refs[3], "actual": d_close, "target": d_prev_refs[3], "op": "<"},
+            "daily_bar_5": {"passed": d_close < d_prev_refs[4], "actual": d_close, "target": d_prev_refs[4], "op": "<"},
+            "hourly_sma": {"passed": h_close < h_last["sma"], "actual": h_close, "target": h_last["sma"], "op": "<"},
+            "hourly_bar_1": {"passed": h_close < h_prev_refs[0], "actual": h_close, "target": h_prev_refs[0], "op": "<"},
+            "hourly_bar_2": {"passed": h_close < h_prev_refs[1], "actual": h_close, "target": h_prev_refs[1], "op": "<"},
+            "hourly_bar_3": {"passed": h_close < h_prev_refs[2], "actual": h_close, "target": h_prev_refs[2], "op": "<"},
+            "hourly_bar_4": {"passed": h_close < h_prev_refs[3], "actual": h_close, "target": h_prev_refs[3], "op": "<"},
+            "hourly_bar_5": {"passed": h_close < h_prev_refs[4], "actual": h_close, "target": h_prev_refs[4], "op": "<"},
+            "daily_rsi": {"passed": d_last["rsi"] < rsi_target, "actual": d_last["rsi"], "target": rsi_target, "op": "<"},
+            "hourly_rsi": {"passed": h_last["rsi"] < rsi_target, "actual": h_last["rsi"], "target": rsi_target, "op": "<"},
+        }
+        d_ref_extreme = round(min(d_prev_refs), 2)
+        h_ref_extreme = round(min(h_prev_refs), 2)
+
+    active_ids = [rid for rid, on in enabled_rules.items() if on and rid in rule_checks]
+    passed_count = sum(1 for rid in active_ids if rule_checks[rid]["passed"])
+    total_enabled = len(active_ids)
+    all_passed = total_enabled > 0 and passed_count == total_enabled
+
+    return {
+        "ruleChecks": rule_checks,
+        "passedCount": passed_count,
+        "totalEnabled": total_enabled,
+        "allPassed": all_passed,
+        "dRefExtreme": d_ref_extreme,
+        "hRefExtreme": h_ref_extreme,
+    }
+
+
+def evaluate_symbol(
+    symbol: str,
+    sector: str,
+    mode: str,
+    enabled_rules: Dict[str, bool],
+    candle_slot: str = "latest",
+    use_cache: bool = True,
+) -> Optional[Dict[str, Any]]:
+    daily_bars = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
+    hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
+
+    if not daily_bars or len(daily_bars) < 22:
+        return None
+    if not hourly_bars or len(hourly_bars) < 22:
+        return None
+
+    h_idx = len(hourly_bars) - 1
+    if candle_slot != "latest":
+        latest_date = hourly_bars[-1]["date"]
+        slot_idx = next(
+            (i for i, b in enumerate(hourly_bars) if b["date"] == latest_date and b["hhmm"] == candle_slot),
+            None,
+        )
+        if slot_idx is None or slot_idx < 21:
+            return None
+        h_idx = slot_idx
+
+    sliced_hourly = hourly_bars[: h_idx + 1]
+    target_date = sliced_hourly[-1]["date"]
+    sliced_daily = [dict(b) for b in daily_bars if b["date"] <= target_date]
+    if len(sliced_daily) < 22:
+        return None
+    # Match Chartink Daily + 1H evaluation: only synthesize today's Daily bar from live hourly close
+    # if Yahoo has not published today's 1D bar yet; keep the session's actual Daily Close intact.
+    if sliced_daily[-1]["date"] < target_date:
+        sliced_daily.append({**sliced_hourly[-1], "date": target_date})
+
+    daily_enriched = enrich_bars(sliced_daily, 20, 14)
+    hourly_enriched = enrich_bars(sliced_hourly, 20, 14)
+
+    snap = evaluate_rule_snapshot(daily_enriched, hourly_enriched, mode, enabled_rules)
+    if not snap or not snap["allPassed"]:
+        return None
+
+    d_last = daily_enriched[-1]
+    d_prev = daily_enriched[-2]
+    h_last = hourly_enriched[-1]
+
+    d_close = d_last["close"]
+    h_close = h_last["close"]
+    prev_close = d_prev["close"]
+    change_pct = round(((d_close - prev_close) / prev_close) * 100.0, 2) if prev_close else 0.0
+    pivots = compute_fibonacci_pivots(d_prev["high"], d_prev["low"], d_prev["close"])
+
+    session_hourly = [b for b in sliced_hourly if b["date"] == target_date]
+    vwap_session = compute_vwap_with_angle(session_hourly) if session_hourly else []
+    cur_vwap = vwap_session[-1]["vwap"] if vwap_session else h_close
+    entry_plan = compute_option_entry_plan(
+        symbol=symbol,
+        current_vwap=cur_vwap,
+        spot_close=h_close,
+        pivots=pivots,
+        mode=mode,
+        prev_range=d_prev["high"] - d_prev["low"],
+    )
+
+    return {
+        "symbol": symbol,
+        "displaySymbol": display_name(symbol),
+        "sector": sector,
+        "mode": mode,
+        "lastPrice": d_close,
+        "prevClose": prev_close,
+        "changePct": change_pct,
+        "volume": d_last["volume"],
+        "lastBarTime": h_last["time"],
+        "pivots": pivots,
+        "entryPlan": entry_plan,
+        "daily": {
+            "close": d_close,
+            "sma": d_last["sma"],
+            "rsi": d_last["rsi"],
+            "refExtreme": snap["dRefExtreme"],
+            "bars": daily_enriched[-40:],
+        },
+        "hourly": {
+            "close": h_close,
+            "sma": h_last["sma"],
+            "rsi": h_last["rsi"],
+            "refExtreme": snap["hRefExtreme"],
+            "bars": hourly_enriched[-40:],
+        },
+        "ruleResults": snap["ruleChecks"],
+        "passedRulesCount": snap["passedCount"],
+        "totalEnabledRules": snap["totalEnabled"],
+        "allPassed": True,
+    }
+
+
+def _touches_level(bar: Dict[str, Any], level: float, tol_pct: float = 0.45) -> bool:
+    if bar["low"] <= level <= bar["high"]:
+        return True
+    dist_pct = min(abs(bar["low"] - level), abs(bar["high"] - level), abs(bar["close"] - level)) / level * 100.0
+    return dist_pct <= tol_pct
+
+
+def evaluate_hourly_vwap_pivot(
+    symbol: str,
+    mode: str = "bullish",
+    use_cache: bool = True,
+    live_poll: bool = False,
+    signal_slot: str = "09:15",
+    target_strike_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    sig_slot_norm, min_entry_hhmm, next_wait_slot = _resolve_signal_and_wait_slots(signal_slot)
+
+    intraday_ttl = 14 if (use_cache and live_poll) else 22
+    daily_bars = fetch_yahoo_bars(sym, "1d", "1mo", use_cache=True if live_poll else use_cache)
+    groww_spot = fetch_groww_spot_quote(
+        sym,
+        use_cache=use_cache,
+        ttl_seconds=12 if live_poll else 18,
+    )
+    hourly_bars = fetch_groww_cash_hourly(sym, use_cache=use_cache, ttl_seconds=intraday_ttl)
+    if not hourly_bars or len(hourly_bars) < 3:
+        hourly_bars = fetch_yahoo_bars(
+            sym, "1h", "10d", use_cache=use_cache, ttl_seconds=14 if (use_cache and live_poll) else None
+        )
+
+    if not daily_bars or len(daily_bars) < 2:
+        raise ValueError(f"Could not fetch daily bars for {sym}")
+    if not hourly_bars or len(hourly_bars) < 3:
+        raise ValueError(f"Could not fetch 1-hour bars for {sym}")
+
+    if groww_spot and hourly_bars:
+        live_ltp = float(groww_spot["ltp"])
+        hourly_bars[-1] = dict(hourly_bars[-1])
+        hourly_bars[-1]["close"] = round(live_ltp, 2)
+        hourly_bars[-1]["high"] = round(max(float(hourly_bars[-1]["high"]), live_ltp), 2)
+        hourly_bars[-1]["low"] = round(min(float(hourly_bars[-1]["low"]), live_ltp), 2)
+
+    latest_date = hourly_bars[-1]["date"]
+    prev_daily = next((b for b in reversed(daily_bars) if b["date"] < latest_date), daily_bars[-2])
+    pivots = compute_fibonacci_pivots(prev_daily["high"], prev_daily["low"], prev_daily["close"])
+
+    session_hourly = [dict(b) for b in hourly_bars if b["date"] == latest_date]
+    if not session_hourly:
+        session_hourly = [dict(b) for b in hourly_bars[-7:]]
+
+    needs_15m_vol = any(hb["volume"] <= 0 for hb in session_hourly)
+    bars_15m = (
+        fetch_yahoo_bars(sym, "15m", "5d", use_cache=use_cache, ttl_seconds=intraday_ttl) or []
+        if needs_15m_vol
+        else []
+    )
+    session_15m = [b for b in bars_15m if b["date"] == latest_date]
+    for idx, hb in enumerate(session_hourly):
+        if hb["volume"] <= 0 and session_15m:
+            next_hhmm = session_hourly[idx + 1]["hhmm"] if idx + 1 < len(session_hourly) else "15:35"
+            bucket_vol = sum(
+                b["volume"]
+                for b in session_15m
+                if hb["hhmm"] <= b["hhmm"] < next_hhmm
+            )
+            if bucket_vol > 0:
+                hb["volume"] = bucket_vol
+
+    vwap_bars = compute_vwap_with_angle(session_hourly)
+
+    first_candle = vwap_bars[0]
+    candle_1015 = next((b for b in vwap_bars if b["hhmm"] == "10:15"), None)
+    post_signal_bars = [b for b in vwap_bars if b["hhmm"] >= min_entry_hhmm]
+    next_wait_bar = next((b for b in vwap_bars if b["hhmm"] == (next_wait_slot or "")), None)
+
+    ref_candle = next_wait_bar or (post_signal_bars[0] if post_signal_bars else (candle_1015 or vwap_bars[-1]))
+    last_bar = vwap_bars[-1]
+
+    pivot_items = [
+        ("S3", pivots["s3"]),
+        ("S2", pivots["s2"]),
+        ("S1", pivots["s1"]),
+        ("PP", pivots["pp"]),
+        ("R1", pivots["r1"]),
+        ("R2", pivots["r2"]),
+        ("R3", pivots["r3"]),
+    ]
+
+    # Evaluate Spot VWAP OR Spot Fib Pivot touches strictly AFTER signal_slot (>= min_entry_hhmm) using 5m bars
+    spot_hit_records: List[Tuple[str, str]] = []
+    if next_wait_slot is not None:
+        spot_5m_raw = fetch_groww_cash_5m(sym, use_cache=use_cache, ttl_seconds=intraday_ttl)
+        if not spot_5m_raw:
+            spot_5m_raw = fetch_yahoo_bars(sym, "5m", "5d", use_cache=use_cache, ttl_seconds=intraday_ttl)
+        sess_spot_5m = [
+            dict(b)
+            for b in (spot_5m_raw or [])
+            if b["date"] == latest_date and "09:15" <= b["hhmm"] <= "15:30"
+        ]
+        if sess_spot_5m:
+            spot_5m_vwap = compute_vwap_with_angle(sess_spot_5m)
+            for b5 in spot_5m_vwap:
+                if b5["hhmm"] < min_entry_hhmm:
+                    continue
+                h_vwap = _touches_level(b5, b5["vwap"], 0.25)
+                touched_pivs = [pname for pname, pval in pivot_items if _touches_level(b5, pval, 0.20)]
+                if h_vwap and touched_pivs:
+                    spot_hit_records.append((b5["hhmm"], f"Spot VWAP & Fib {touched_pivs[0]}"))
+                elif h_vwap:
+                    spot_hit_records.append((b5["hhmm"], "Spot VWAP"))
+                elif touched_pivs:
+                    spot_hit_records.append((b5["hhmm"], f"Spot Fib {touched_pivs[0]}"))
+        else:
+            for b1h in post_signal_bars:
+                h_vwap = _touches_level(b1h, b1h["vwap"], 0.45)
+                touched_pivs = [pname for pname, pval in pivot_items if _touches_level(b1h, pval, 0.35)]
+                if h_vwap and touched_pivs:
+                    spot_hit_records.append((b1h["hhmm"], f"Spot VWAP & Fib {touched_pivs[0]}"))
+                elif h_vwap:
+                    spot_hit_records.append((b1h["hhmm"], "Spot VWAP"))
+                elif touched_pivs:
+                    spot_hit_records.append((b1h["hhmm"], f"Spot Fib {touched_pivs[0]}"))
+
+    spot_vwap_hit_times = [rec[0] for rec in spot_hit_records[:8]]
+    spot_vwap_hit_at = spot_hit_records[0][0] if spot_hit_records else None
+    spot_trigger_source = spot_hit_records[0][1] if spot_hit_records else None
+
+    candle_1015_touched_vwap = (
+        bool(
+            _touches_level(candle_1015, candle_1015["vwap"], 0.45)
+            or any(_touches_level(candle_1015, pval, 0.35) for _, pval in pivot_items)
+        )
+        if (candle_1015 and min_entry_hhmm <= "10:15")
+        else False
+    )
+    any_post_1015_touched_vwap = bool(spot_hit_records)
+
+    nearest_pivot_name, nearest_pivot_val = min(
+        pivot_items, key=lambda kv: abs(ref_candle["close"] - kv[1])
+    )
+    pivot_dist_pct = round(abs(ref_candle["close"] - nearest_pivot_val) / nearest_pivot_val * 100.0, 2)
+    near_pivot = pivot_dist_pct <= 0.75
+
+    is_bullish = mode != "bearish"
+    current_vwap = last_bar["vwap"]
+    spot_close = round(float(groww_spot["ltp"]), 2) if groww_spot else last_bar["close"]
+
+    groww_chain = fetch_groww_option_chain(
+        sym,
+        use_cache=use_cache,
+        ttl_seconds=14 if live_poll else 20,
+    )
+
+    entry_plan = compute_option_entry_plan(
+        symbol=sym,
+        current_vwap=current_vwap,
+        spot_close=spot_close,
+        pivots=pivots,
+        mode=mode,
+        prev_range=prev_daily["high"] - prev_daily["low"],
+        groww_chain=groww_chain,
+    )
+
+    angle_1015 = ref_candle["vwapAngleDeg"]
+    angle_current = last_bar["vwapAngleDeg"]
+    max_post_1015_angle = (
+        max(b["vwapAngleDeg"] for b in post_signal_bars)
+        if is_bullish and post_signal_bars
+        else (min(b["vwapAngleDeg"] for b in post_signal_bars) if post_signal_bars else angle_1015)
+    )
+    angle_passed = (angle_1015 >= 45.0) if is_bullish else (angle_1015 <= -45.0)
+
+    if is_bullish:
+        sl_broken = spot_close < current_vwap or spot_close < nearest_pivot_val
+        spot_sl_level = round(min(current_vwap, nearest_pivot_val), 2)
+    else:
+        sl_broken = spot_close > current_vwap or spot_close > nearest_pivot_val
+        spot_sl_level = round(max(current_vwap, nearest_pivot_val), 2)
+
+    targets = entry_plan["targets"]
+
+    hv = compute_realized_hv(daily_bars)
+    lot_sz = entry_plan["lotSize"]
+    expiry_info = resolve_active_nse_expiry(sym, latest_date)
+    if groww_chain and groww_chain.get("expiryDate"):
+        try:
+            exp_dt = datetime.strptime(str(groww_chain["expiryDate"])[:10], "%Y-%m-%d").date()
+            sess_dt = datetime.strptime(latest_date[:10], "%Y-%m-%d").date()
+            cur_month_exp = _last_tuesday_of_month(sess_dt.year, sess_dt.month)
+            expiry_info = {
+                "expiryDate": exp_dt.strftime("%Y-%m-%d"),
+                "expiryLabel": exp_dt.strftime("%d %b").upper(),
+                "expiryMonth": exp_dt.strftime("%b").upper(),
+                "dteDays": max(0, (exp_dt - sess_dt).days),
+                "rolledToNextExpiry": (exp_dt > cur_month_exp) if sym != "^NSEI" else expiry_info["rolledToNextExpiry"],
+                "cycle": "Weekly" if sym == "^NSEI" else "Monthly",
+            }
+        except Exception:
+            pass
+
+    option_charts = {
+        "ce_next": build_option_contract_chart(
+            contract_key="ce_next",
+            strike=entry_plan["nextAtmCeStrike"],
+            opt_type="CE",
+            strike_label="ATM + 1 Strike (CE)",
+            spot_bars=vwap_bars,
+            entry_spot=entry_plan["entrySpotValue"],
+            target1_spot=entry_plan["firstTarget"]["price"],
+            spot_sl_level=spot_sl_level,
+            hv=hv,
+            lot_size=lot_sz,
+            prev_daily=prev_daily,
+            symbol=sym,
+            expiry_info=expiry_info,
+            groww_chain=groww_chain,
+            use_cache=use_cache,
+            live_poll=live_poll,
+            current_spot=spot_close,
+            signal_slot=sig_slot_norm,
+            fetch_5m=(target_strike_key is None or target_strike_key == "ce_next"),
+        ),
+        "pe_next": build_option_contract_chart(
+            contract_key="pe_next",
+            strike=entry_plan["nextAtmPeStrike"],
+            opt_type="PE",
+            strike_label="ATM - 1 Strike (PE)",
+            spot_bars=vwap_bars,
+            entry_spot=entry_plan["entrySpotValue"],
+            target1_spot=entry_plan["firstTarget"]["price"],
+            spot_sl_level=spot_sl_level,
+            hv=hv,
+            lot_size=lot_sz,
+            prev_daily=prev_daily,
+            symbol=sym,
+            expiry_info=expiry_info,
+            groww_chain=groww_chain,
+            use_cache=use_cache,
+            live_poll=live_poll,
+            current_spot=spot_close,
+            signal_slot=sig_slot_norm,
+            fetch_5m=(target_strike_key is None or target_strike_key == "pe_next"),
+        ),
+        "ce_atm": build_option_contract_chart(
+            contract_key="ce_atm",
+            strike=entry_plan["atmStrike"],
+            opt_type="CE",
+            strike_label="ATM Strike (CE)",
+            spot_bars=vwap_bars,
+            entry_spot=entry_plan["entrySpotValue"],
+            target1_spot=entry_plan["firstTarget"]["price"],
+            spot_sl_level=spot_sl_level,
+            hv=hv,
+            lot_size=lot_sz,
+            prev_daily=prev_daily,
+            symbol=sym,
+            expiry_info=expiry_info,
+            groww_chain=groww_chain,
+            use_cache=use_cache,
+            live_poll=live_poll,
+            current_spot=spot_close,
+            signal_slot=sig_slot_norm,
+            fetch_5m=(target_strike_key is None or target_strike_key == "ce_atm"),
+        ),
+        "pe_atm": build_option_contract_chart(
+            contract_key="pe_atm",
+            strike=entry_plan["atmStrike"],
+            opt_type="PE",
+            strike_label="ATM Strike (PE)",
+            spot_bars=vwap_bars,
+            entry_spot=entry_plan["entrySpotValue"],
+            target1_spot=entry_plan["firstTarget"]["price"],
+            spot_sl_level=spot_sl_level,
+            hv=hv,
+            lot_size=lot_sz,
+            prev_daily=prev_daily,
+            symbol=sym,
+            expiry_info=expiry_info,
+            groww_chain=groww_chain,
+            use_cache=use_cache,
+            live_poll=live_poll,
+            current_spot=spot_close,
+            signal_slot=sig_slot_norm,
+            fetch_5m=(target_strike_key is None or target_strike_key == "pe_atm"),
+        ),
+    }
+
+    sector_summary = fetch_sector_rankings("latest", use_cache=use_cache)
+    raw_sector = SYMBOL_TO_RAW_SECTOR.get(sym, "Custom")
+    sector_conf = compute_sector_confirmation(sym, raw_sector, mode, sector_summary)
+    mkt_status = get_market_status(use_cache=use_cache, fallback_date=latest_date, fallback_bar_time=last_bar["time"])
+
+    return {
+        "symbol": sym,
+        "displaySymbol": display_name(sym),
+        "sector": raw_sector,
+        "mode": mode,
+        "signalSlot": sig_slot_norm,
+        "nextWaitSlot": next_wait_slot,
+        "timeframe": "1H",
+        "sessionDate": latest_date,
+        "expiry": expiry_info,
+        "marketStatus": mkt_status["marketStatus"],
+        "lastTradingDate": mkt_status["lastTradingDate"],
+        "lastTradingBarTime": mkt_status["lastTradingBarTime"],
+        "spotClose": spot_close,
+        "currentVwap": current_vwap,
+        "hvPct": round(hv * 100.0, 1),
+        "entryPlan": entry_plan,
+        "optionCharts": option_charts,
+        "firstCandle": {
+            "time": first_candle["hhmm"],
+            "open": first_candle["open"],
+            "high": first_candle["high"],
+            "low": first_candle["low"],
+            "close": first_candle["close"],
+        },
+        "candle1015": {
+            "found": candle_1015 is not None,
+            "time": ref_candle["hhmm"],
+            "open": ref_candle["open"],
+            "high": ref_candle["high"],
+            "low": ref_candle["low"],
+            "close": ref_candle["close"],
+            "vwap": ref_candle["vwap"],
+            "touchedVwap": candle_1015_touched_vwap,
+            "anyPost1015TouchedVwap": any_post_1015_touched_vwap,
+            "vwapHitAt": spot_vwap_hit_at,
+            "vwapHitTimes": spot_vwap_hit_times,
+            "triggerSource": spot_trigger_source,
+        },
+        "vwapAngle": {
+            "at1015Deg": angle_1015,
+            "currentDeg": angle_current,
+            "bestPost1015Deg": max_post_1015_angle,
+            "requiredDeg": 45.0 if is_bullish else -45.0,
+            "passedAt1015": angle_passed,
+        },
+        "pivots": pivots,
+        "nearestPivot": {
+            "name": nearest_pivot_name,
+            "price": nearest_pivot_val,
+            "distancePct": pivot_dist_pct,
+            "isNear": near_pivot,
+        },
+        "spotStopLoss": {
+            "level": spot_sl_level,
+            "brokenOnLastClose": sl_broken,
+            "ruleText": (
+                "Exit if 1-Hour spot candle closes BELOW VWAP or Pivot"
+                if is_bullish
+                else "Exit if 1-Hour spot candle closes ABOVE VWAP or Pivot"
+            ),
+        },
+        "targets": targets,
+        "bars": vwap_bars,
+        "sectorSummary": sector_summary,
+        "sectorConfirmation": sector_conf,
+    }
+
+
+def _backtest_single_symbol(
+    symbol: str,
+    mode: str,
+    require_vwap_angle: bool,
+    require_vwap_touch: bool,
+    use_cache: bool,
+) -> List[Dict[str, Any]]:
+    daily_bars = fetch_yahoo_bars(symbol, "1d", "1y", use_cache=use_cache)
+    hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
+    if not daily_bars or len(daily_bars) < 30 or not hourly_bars or len(hourly_bars) < 40:
+        return []
+
+    is_bullish = mode != "bearish"
+    trades: List[Dict[str, Any]] = []
+
+    # Group 1H bars by trading date
+    dates_ordered: List[str] = []
+    by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for b in hourly_bars:
+        d = b["date"]
+        if d not in by_date:
+            dates_ordered.append(d)
+            by_date[d] = []
+        by_date[d].append(b)
+
+    # Pre-index daily bars by date
+    daily_dates = [b["date"] for b in daily_bars]
+
+    for day in dates_ordered:
+        day_bars = by_date[day]
+        if len(day_bars) < 3:
+            continue
+
+        # Previous completed daily bar for Fibonacci Pivots
+        prev_daily_list = [b for b in daily_bars if b["date"] < day]
+        if len(prev_daily_list) < 22:
+            continue
+        prev_daily = prev_daily_list[-1]
+        pivots = compute_fibonacci_pivots(prev_daily["high"], prev_daily["low"], prev_daily["close"])
+
+        vwap_day_bars = compute_vwap_with_angle(day_bars)
+
+        # Look for first valid 1H entry >= 10:15
+        entered = False
+        for i, bar in enumerate(vwap_day_bars):
+            if bar["hhmm"] < "10:15" or bar["hhmm"] >= "15:15":
+                continue
+
+            # Build historical daily + hourly slices up to this exact 1H bar
+            global_h_idx = next((idx for idx, hb in enumerate(hourly_bars) if hb["ts"] == bar["ts"]), -1)
+            if global_h_idx < 21:
+                continue
+
+            h_slice = hourly_bars[: global_h_idx + 1]
+            h_enr = enrich_bars(h_slice, 20, 14)
+
+            d_slice = [dict(b) for b in prev_daily_list[-90:]]
+            d_slice.append({**bar, "date": day})
+            d_enr = enrich_bars(d_slice, 20, 14)
+
+            snap = evaluate_rule_snapshot(d_enr, h_enr, mode, DEFAULT_ENABLED_RULES)
+            if not snap or not snap["allPassed"]:
+                continue
+
+            # Check VWAP angle (>= +45 for bullish, <= -45 for bearish)
+            if require_vwap_angle:
+                if is_bullish and bar["vwapAngleDeg"] < 45.0:
+                    continue
+                if not is_bullish and bar["vwapAngleDeg"] > -45.0:
+                    continue
+
+            # Check VWAP touch & Pivot proximity
+            touched_vwap = _touches_level(bar, bar["vwap"], 0.6)
+            if require_vwap_touch and not touched_vwap:
+                continue
+
+            pivot_items = [("S2", pivots["s2"]), ("S1", pivots["s1"]), ("PP", pivots["pp"]), ("R1", pivots["r1"]), ("R2", pivots["r2"])]
+            nearest_p_name, nearest_p_val = min(pivot_items, key=lambda kv: abs(bar["close"] - kv[1]))
+
+            entry_price = bar["close"]
+            entry_time = bar["hhmm"]
+            entry_angle = bar["vwapAngleDeg"]
+
+            # Target = next Fib pivot in trade direction
+            if is_bullish:
+                next_targets = [val for _, val in [("PP", pivots["pp"]), ("R1", pivots["r1"]), ("R2", pivots["r2"]), ("R3", pivots["r3"])] if val > entry_price * 1.002]
+                target_price = next_targets[0] if next_targets else round(entry_price * 1.015, 2)
+            else:
+                next_targets = [val for _, val in [("PP", pivots["pp"]), ("S1", pivots["s1"]), ("S2", pivots["s2"]), ("S3", pivots["s3"])] if val < entry_price * 0.998]
+                target_price = next_targets[0] if next_targets else round(entry_price * 0.985, 2)
+
+            # Simulate subsequent 1H bars of the same session
+            exit_price = vwap_day_bars[-1]["close"]
+            exit_time = vwap_day_bars[-1]["hhmm"]
+            exit_reason = "EOD Close (15:15)"
+
+            for fut_bar in vwap_day_bars[i + 1 :]:
+                if is_bullish:
+                    if fut_bar["high"] >= target_price:
+                        exit_price = round(target_price, 2)
+                        exit_time = fut_bar["hhmm"]
+                        exit_reason = "Fib Pivot Target"
+                        break
+                    if fut_bar["close"] < fut_bar["vwap"] or fut_bar["close"] < nearest_p_val:
+                        exit_price = fut_bar["close"]
+                        exit_time = fut_bar["hhmm"]
+                        exit_reason = "1H Close < VWAP/Pivot SL"
+                        break
+                else:
+                    if fut_bar["low"] <= target_price:
+                        exit_price = round(target_price, 2)
+                        exit_time = fut_bar["hhmm"]
+                        exit_reason = "Fib Pivot Target"
+                        break
+                    if fut_bar["close"] > fut_bar["vwap"] or fut_bar["close"] > nearest_p_val:
+                        exit_price = fut_bar["close"]
+                        exit_time = fut_bar["hhmm"]
+                        exit_reason = "1H Close > VWAP/Pivot SL"
+                        break
+
+            raw_ret = ((exit_price - entry_price) / entry_price) * 100.0
+            pnl_pct = round(raw_ret if is_bullish else -raw_ret, 2)
+
+            trades.append(
+                {
+                    "date": day,
+                    "symbol": display_name(symbol),
+                    "mode": mode,
+                    "entryTime": entry_time,
+                    "entryPrice": round(entry_price, 2),
+                    "vwapAtEntry": bar["vwap"],
+                    "vwapAngleDeg": entry_angle,
+                    "pivotRef": f"{nearest_p_name} ₹{nearest_p_val}",
+                    "targetPrice": round(target_price, 2),
+                    "exitTime": exit_time,
+                    "exitPrice": round(exit_price, 2),
+                    "pnlPct": pnl_pct,
+                    "exitReason": exit_reason,
+                }
+            )
+            entered = True
+            break
+
+        if entered:
+            continue
+
+    return trades
+
+
+def _backtest_bearish_futures_symbol(
+    symbol: str,
+    min_close: float,
+    min_volume: int,
+    require_vwap_sl: bool,
+    use_cache: bool,
+) -> List[Dict[str, Any]]:
+    daily_bars = fetch_yahoo_bars(symbol, "1d", "1y", use_cache=use_cache)
+    weekly_raw = fetch_yahoo_bars(symbol, "1wk", "2y", use_cache=use_cache)
+    hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
+    if not daily_bars or len(daily_bars) < 20 or not weekly_raw or len(weekly_raw) < 10 or not hourly_bars or len(hourly_bars) < 30:
+        return []
+
+    weekly_by_date: Dict[str, Dict[str, Any]] = {}
+    for wb in weekly_raw:
+        if wb["close"] > 0 and wb["high"] > 0:
+            weekly_by_date[wb["date"]] = wb
+    weekly_bars = [weekly_by_date[k] for k in sorted(weekly_by_date.keys())]
+    if len(weekly_bars) < 10:
+        return []
+
+    daily_by_date = {b["date"]: b for b in daily_bars}
+    dates_ordered: List[str] = []
+    by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for hb in hourly_bars:
+        d = hb["date"]
+        if d not in by_date:
+            dates_ordered.append(d)
+            by_date[d] = []
+        by_date[d].append(hb)
+
+    trades: List[Dict[str, Any]] = []
+
+    for day in dates_ordered:
+        day_bars = by_date[day]
+        if len(day_bars) < 3:
+            continue
+
+        prev_daily_list = [b for b in daily_bars if b["date"] < day]
+        if len(prev_daily_list) < 12:
+            continue
+        d_prev = prev_daily_list[-1]
+
+        day_daily = daily_by_date.get(day)
+        day_vol = int(day_daily["volume"]) if day_daily else sum(int(b.get("volume", 0)) for b in day_bars)
+        if day_vol < min_volume:
+            continue
+
+        w_upto_day = [wb for wb in weekly_bars if wb["date"] <= day]
+        if len(w_upto_day) < 8:
+            continue
+
+        try:
+            day_dt = datetime.strptime(day, "%Y-%m-%d").date()
+            last_w_dt = datetime.strptime(w_upto_day[-1]["date"], "%Y-%m-%d").date()
+            same_week = (day_dt - last_w_dt).days < 7
+        except Exception:
+            same_week = False
+
+        pivots = compute_fibonacci_pivots(d_prev["high"], d_prev["low"], d_prev["close"])
+        vwap_day_bars = compute_vwap_with_angle(day_bars)
+        first_1h_bar = vwap_day_bars[0]
+        first_1h_low = float(first_1h_bar["low"])
+        first_1h_high = float(first_1h_bar["high"])
+
+        for i, bar in enumerate(vwap_day_bars):
+            if bar["hhmm"] < "10:15" or bar["hhmm"] >= "15:15":
+                continue
+            if float(bar["close"]) < min_close:
+                continue
+
+            # Bearish Futures Rule 1 & 2: Spot Low < Prev Day Low and Close < Prev Day Close
+            running_low = min(float(b["low"]) for b in vwap_day_bars[: i + 1])
+            if not (running_low < float(d_prev["low"]) and float(bar["close"]) < float(d_prev["close"])):
+                continue
+
+            # Bearish Futures Rule 3: Daily EMA(4) < Daily EMA(7)
+            d_closes = [float(b["close"]) for b in prev_daily_list[-40:]] + [float(bar["close"])]
+            d_ema4 = compute_ema_series(d_closes, 4)[-1]
+            d_ema7 = compute_ema_series(d_closes, 7)[-1]
+            if d_ema4 is None or d_ema7 is None or d_ema4 >= d_ema7:
+                continue
+
+            # Bearish Futures Rule 4: Weekly EMA(4) < Weekly EMA(7)
+            w_closes = [float(wb["close"]) for wb in w_upto_day[-40:]]
+            if same_week and w_closes:
+                w_closes[-1] = float(bar["close"])
+            else:
+                w_closes.append(float(bar["close"]))
+            w_ema4 = compute_ema_series(w_closes, 4)[-1]
+            w_ema7 = compute_ema_series(w_closes, 7)[-1]
+            if w_ema4 is None or w_ema7 is None or w_ema4 >= w_ema7:
+                continue
+
+            # Bearish Futures Entry Trigger: Cross below Spot 1st 1H (09:15) Candle Low
+            if float(bar["low"]) >= first_1h_low:
+                continue
+
+            entry_price = round(min(float(bar["open"]), first_1h_low), 2)
+            if entry_price <= 0:
+                continue
+
+            support_candidates = [
+                (lbl, val)
+                for lbl, val in [("PP", pivots["pp"]), ("S1", pivots["s1"]), ("S2", pivots["s2"]), ("S3", pivots["s3"])]
+                if val < entry_price * 0.996
+            ]
+            if support_candidates:
+                tgt_label, target_price = support_candidates[0]
+            else:
+                tgt_label, target_price = ("1.5% Spot", round(entry_price * 0.985, 2))
+
+            exit_price = float(vwap_day_bars[-1]["close"])
+            exit_time = vwap_day_bars[-1]["hhmm"]
+            exit_reason = "EOD Close (15:15)"
+
+            for fut_bar in vwap_day_bars[i + 1 :]:
+                if float(fut_bar["low"]) <= target_price:
+                    exit_price = round(float(target_price), 2)
+                    exit_time = fut_bar["hhmm"]
+                    exit_reason = f"{tgt_label} Target Hit"
+                    break
+                if float(fut_bar["close"]) > first_1h_high:
+                    exit_price = round(float(fut_bar["close"]), 2)
+                    exit_time = fut_bar["hhmm"]
+                    exit_reason = "1H Close > 09:15 High SL"
+                    break
+                if require_vwap_sl and float(fut_bar["close"]) > float(fut_bar["vwap"]):
+                    exit_price = round(float(fut_bar["close"]), 2)
+                    exit_time = fut_bar["hhmm"]
+                    exit_reason = "1H Close > VWAP SL"
+                    break
+
+            pnl_pct = round(((entry_price - exit_price) / entry_price) * 100.0, 2)
+            trades.append(
+                {
+                    "date": day,
+                    "symbol": display_name(symbol),
+                    "mode": "bearish",
+                    "entryTime": bar["hhmm"],
+                    "entryPrice": round(entry_price, 2),
+                    "vwapAtEntry": round(float(bar["vwap"]), 2),
+                    "vwapAngleDeg": round(float(bar["vwapAngleDeg"]), 1),
+                    "pivotRef": f"1H Low ₹{first_1h_low:.1f} → {tgt_label}",
+                    "targetPrice": round(float(target_price), 2),
+                    "exitTime": exit_time,
+                    "exitPrice": round(exit_price, 2),
+                    "pnlPct": pnl_pct,
+                    "exitReason": exit_reason,
+                }
+            )
+            break
+
+    return trades
+
+
+def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    start = time.time()
+    cfg = config or {}
+    strategy = "bearish_futures" if str(cfg.get("strategy", "fno_scanner")).lower() == "bearish_futures" else "fno_scanner"
+    mode = "bearish" if (strategy == "bearish_futures" or str(cfg.get("mode", "bullish")).lower() == "bearish") else "bullish"
+    universe_id = str(cfg.get("universe", "nifty50_fno"))
+    custom_symbols = cfg.get("customSymbols") or []
+    require_vwap_angle = bool(cfg.get("requireVwapAngle", True))
+    require_vwap_touch = bool(cfg.get("requireVwapTouch", True))
+    require_vwap_sl = bool(cfg.get("requireVwapSl", True))
+    try:
+        min_close = max(1.0, float(cfg.get("minClose", 100.0)))
+    except (TypeError, ValueError):
+        min_close = 100.0
+    try:
+        min_volume = max(0, int(cfg.get("minVolume", 500000)))
+    except (TypeError, ValueError):
+        min_volume = 500000
+    use_cache = not bool(cfg.get("forceRefresh", False))
+
+    if strategy == "bearish_futures":
+        bf_uid = "all_futures" if universe_id == "all_nse_fno" else universe_id
+        universe_label, targets = build_bearish_futures_universe(bf_uid, custom_symbols, use_cache=use_cache)
+    else:
+        universe_label, targets = build_universe(universe_id, custom_symbols)
+
+    all_trades: List[Dict[str, Any]] = []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        if strategy == "bearish_futures":
+            futs = [
+                pool.submit(
+                    _backtest_bearish_futures_symbol,
+                    sym,
+                    min_close,
+                    min_volume,
+                    require_vwap_sl,
+                    use_cache,
+                )
+                for sym, _ in targets
+            ]
+        else:
+            futs = [
+                pool.submit(
+                    _backtest_single_symbol,
+                    sym,
+                    mode,
+                    require_vwap_angle,
+                    require_vwap_touch,
+                    use_cache,
+                )
+                for sym, _ in targets
+            ]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                all_trades.extend(fut.result())
+            except Exception:
+                pass
+
+    all_trades.sort(key=lambda t: (t["date"], t["entryTime"], t["symbol"]), reverse=True)
+
+    total_trades = len(all_trades)
+    wins = [t["pnlPct"] for t in all_trades if t["pnlPct"] > 0]
+    losses = [t["pnlPct"] for t in all_trades if t["pnlPct"] <= 0]
+
+    win_rate = round((len(wins) / total_trades) * 100.0, 1) if total_trades > 0 else 0.0
+    total_return_pct = round(sum(t["pnlPct"] for t in all_trades), 2)
+    avg_win = round(sum(wins) / len(wins), 2) if wins else 0.0
+    avg_loss = round(sum(losses) / len(losses), 2) if losses else 0.0
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
+    profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (round(gross_profit, 2) if gross_profit > 0 else 0.0)
+
+    # Max drawdown across chronological trades
+    chrono = list(reversed(all_trades))
+    equity = 0.0
+    peak = 0.0
+    max_dd = 0.0
+    for t in chrono:
+        equity += t["pnlPct"]
+        if equity > peak:
+            peak = equity
+        dd = peak - equity
+        if dd > max_dd:
+            max_dd = dd
+
+    return {
+        "strategy": strategy,
+        "mode": mode,
+        "universeLabel": universe_label,
+        "windowNote": (
+            "60 Calendar Days · Bearish Futures (D/W EMA 4<7 + Spot 1st 1H Low Cross)"
+            if strategy == "bearish_futures"
+            else "60 Calendar Days (1-Hour Candles)"
+        ),
+        "requireVwapAngle": require_vwap_angle,
+        "requireVwapTouch": require_vwap_touch,
+        "requireVwapSl": require_vwap_sl,
+        "totalTrades": total_trades,
+        "wins": len(wins),
+        "losses": len(losses),
+        "winRatePct": win_rate,
+        "totalReturnPct": total_return_pct,
+        "avgWinPct": avg_win,
+        "avgLossPct": avg_loss,
+        "profitFactor": profit_factor,
+        "maxDrawdownPct": round(max_dd, 2),
+        "durationMs": int((time.time() - start) * 1000),
+        "trades": all_trades,
+    }
+
+
+def get_market_status(
+    use_cache: bool = True,
+    fallback_date: Optional[str] = None,
+    fallback_bar_time: Optional[str] = None,
+) -> Dict[str, str]:
+    now_ist = datetime.now(IST_TZ)
+    today_ist = now_ist.strftime("%Y-%m-%d")
+    mins = now_ist.hour * 60 + now_ist.minute
+
+    last_date = fallback_date or today_ist
+    last_bar_time = fallback_bar_time or f"{last_date} 15:15"
+    if fallback_date is None:
+        nsei_hourly = fetch_yahoo_bars("^NSEI", "1h", "10d", use_cache=use_cache)
+        if nsei_hourly:
+            last_date = nsei_hourly[-1]["date"]
+            last_bar_time = nsei_hourly[-1]["time"]
+
+    is_live = (
+        last_date == today_ist
+        and now_ist.weekday() < 5
+        and (9 * 60 + 15) <= mins <= (15 * 60 + 30)
+    )
+    return {
+        "marketStatus": "LIVE" if is_live else "CLOSED",
+        "lastTradingDate": last_date,
+        "lastTradingBarTime": last_bar_time,
+        "todayIstDate": today_ist,
+    }
+
+
+def run_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    start = time.time()
+    cfg = config or {}
+    mode = "bearish" if str(cfg.get("mode", "bullish")).lower() == "bearish" else "bullish"
+    universe_id = str(cfg.get("universe", "all_nse_fno"))
+    custom_symbols = cfg.get("customSymbols") or []
+    candle_slot = str(cfg.get("candleSlot", "latest"))
+    use_cache = not bool(cfg.get("forceRefresh", False))
+
+    enabled_rules = {**DEFAULT_ENABLED_RULES, **(cfg.get("enabledRules") or {})}
+
+    universe_label, targets = build_universe(universe_id, custom_symbols)
+    matched_results: List[Dict[str, Any]] = []
+
+    market_info = get_market_status(use_cache=use_cache)
+    sector_summary = fetch_sector_rankings(candle_slot, use_cache=use_cache)
+
+    max_workers = min(6, max(2, len(targets)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {
+            pool.submit(evaluate_symbol, sym, sec, mode, enabled_rules, candle_slot, use_cache): sym
+            for sym, sec in targets
+        }
+        for fut in concurrent.futures.as_completed(future_map):
+            try:
+                res = fut.result()
+                if res is not None:
+                    res["sectorConfirmation"] = compute_sector_confirmation(
+                        res["symbol"], res["sector"], mode, sector_summary
+                    )
+                    matched_results.append(res)
+            except Exception:
+                pass
+
+    if mode == "bullish":
+        matched_results.sort(
+            key=lambda r: (
+                -int(r["sectorConfirmation"]["confirmed"]),
+                -r["hourly"]["rsi"],
+                -r["daily"]["rsi"],
+                r["displaySymbol"],
+            )
+        )
+    else:
+        matched_results.sort(
+            key=lambda r: (
+                -int(r["sectorConfirmation"]["confirmed"]),
+                r["hourly"]["rsi"],
+                r["daily"]["rsi"],
+                r["displaySymbol"],
+            )
+        )
+
+    elapsed_ms = int((time.time() - start) * 1000)
+    last_trading_date = market_info["lastTradingDate"]
+    fallback_candle_time = (
+        market_info["lastTradingBarTime"]
+        if candle_slot == "latest"
+        else f"{last_trading_date} {candle_slot}"
+    )
+    last_candle_time = matched_results[0]["lastBarTime"] if matched_results else fallback_candle_time
+
+    return {
+        "scannedAt": datetime.now(timezone.utc).isoformat(),
+        "mode": mode,
+        "candleSlot": candle_slot,
+        "lastCandleTime": last_candle_time,
+        "marketStatus": market_info["marketStatus"],
+        "lastTradingDate": last_trading_date,
+        "lastTradingBarTime": market_info["lastTradingBarTime"],
+        "universeId": universe_id,
+        "universeLabel": universe_label,
+        "matchedCount": len(matched_results),
+        "durationMs": elapsed_ms,
+        "enabledRules": enabled_rules,
+        "rulesMeta": get_rules_meta(mode),
+        "sectorSummary": sector_summary,
+        "results": matched_results,
+    }
+
+
+def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    start = time.time()
+    cfg = config or {}
+    default_src = str(cfg.get("source") or "fno_scanner")
+    if default_src not in ("fno_scanner", "bearish_futures", "both"):
+        default_src = "fno_scanner"
+    default_mode = "bearish" if (str(cfg.get("mode", "")).lower() == "bearish" or (not cfg.get("mode") and default_src == "bearish_futures")) else "bullish"
+    raw_items = cfg.get("items") or []
+    raw_symbols = cfg.get("symbols") or []
+    use_cache = not bool(cfg.get("forceRefresh", False))
+    live_poll = bool(cfg.get("livePoll", False))
+
+    tasks: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    default_signal_slot = str(cfg.get("signalSlot") or "09:15")
+    if isinstance(raw_items, list) and len(raw_items) > 0:
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            ns = normalize_symbol(str(item.get("symbol", "")))
+            if not ns:
+                continue
+            item_mode = "bearish" if str(item.get("mode", default_mode)).lower() == "bearish" else "bullish"
+            src = str(item.get("source", "fno_scanner"))
+            if src not in ("fno_scanner", "bearish_futures", "both"):
+                src = "fno_scanner"
+            default_sk = "pe_atm" if src == "bearish_futures" else ("ce_next" if item_mode == "bullish" else "pe_next")
+            sk = str(item.get("strikeKey") or default_sk)
+            if sk not in ("ce_next", "pe_next", "ce_atm", "pe_atm"):
+                sk = default_sk
+            dedup_key = f"{ns}|{src}|{sk}"
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            tasks.append({
+                "symbol": ns,
+                "mode": item_mode,
+                "source": src,
+                "strikeKey": sk,
+                "signalSlot": str(item.get("signalSlot") or default_signal_slot),
+                "prevDailyLow": item.get("prevDailyLow"),
+                "spotLowBrokenAt": item.get("spotLowBrokenAt"),
+                "spotLowBroken": bool(item.get("spotLowBroken", False)),
+            })
+    else:
+        default_sk = "pe_atm" if default_src == "bearish_futures" else ("ce_next" if default_mode == "bullish" else "pe_next")
+        for s in raw_symbols:
+            ns = normalize_symbol(str(s))
+            if ns and ns not in seen_keys:
+                seen_keys.add(ns)
+                tasks.append({
+                    "symbol": ns,
+                    "mode": default_mode,
+                    "source": default_src,
+                    "strikeKey": default_sk,
+                    "signalSlot": default_signal_slot,
+                    "prevDailyLow": None,
+                    "spotLowBrokenAt": None,
+                    "spotLowBroken": False,
+                })
+
+    alerts: List[Dict[str, Any]] = []
+    if tasks:
+        def _eval_one(task: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            sym = task["symbol"]
+            mode = task["mode"]
+            strike_key = task["strikeKey"]
+            src = task["source"]
+            task_signal_slot = str(task.get("signalSlot") or default_signal_slot)
+            source_label = (
+                "F&O + Bearish Futures"
+                if src == "both"
+                else ("Bearish Futures" if src == "bearish_futures" else "F&O Scanner")
+            )
+            try:
+                setup = evaluate_hourly_vwap_pivot(
+                    sym,
+                    mode=mode,
+                    use_cache=use_cache,
+                    live_poll=live_poll,
+                    signal_slot=task_signal_slot,
+                    target_strike_key=strike_key if src in ("fno_scanner", "bearish_futures") else None,
+                )
+                oc = (setup.get("optionCharts") or {}).get(strike_key)
+                if not oc:
+                    return None
+                opt_entry = float(oc.get("vwapEntry", oc["entryPremium"]))
+                first_low = float(oc["firstCandleLow"])
+                lot_size = int(oc["lotSize"])
+                risk_per_unit = round(max(0.0, opt_entry - first_low), 2)
+                targets = oc.get("targets") or []
+                t1 = targets[0] if len(targets) >= 1 else None
+                t3 = targets[-1] if targets else None
+                t1_price = float(t1["price"]) if t1 else float(oc["target1Premium"])
+                t1_profit = round(max(0.0, t1_price - opt_entry) * lot_size, 2)
+                t3_price = float(t3["price"]) if t3 else t1_price
+                t3_profit = round(max(0.0, t3_price - opt_entry) * lot_size, 2)
+
+                opt_hit_at = oc.get("vwapHitAt")
+                opt_trig_src = oc.get("triggerSource")
+                spot_candle_info = setup.get("candle1015") or {}
+                spot_vwap_hit_at = spot_candle_info.get("vwapHitAt")
+                spot_trig_src = spot_candle_info.get("triggerSource")
+
+                # F&O Scanner entry is strictly from Option Chart (Option VWAP OR Option Fib Pivot).
+                # Spot chart is used ONLY for Stop Loss tracking.
+                touched_vwap = bool(opt_hit_at)
+                vwap_hit_at = str(opt_hit_at) if opt_hit_at else None
+                trigger_source = str(opt_trig_src or "Option VWAP") if opt_hit_at else None
+
+                bars_1h = setup.get("bars") or []
+                if src == "bearish_futures":
+                    bf_cross = _detect_bearish_1h_cross(
+                        sym=sym,
+                        sess_date=setup["sessionDate"],
+                        bars_1h=bars_1h,
+                        pe_atm=oc,
+                        use_cache=use_cache,
+                        live_poll=live_poll,
+                    )
+                    first_1h_low = bf_cross["first1hLow"]
+                    first_1h_low_broken = bf_cross["first1hLowBroken"]
+                    first_1h_low_broken_at = bf_cross["first1hLowBrokenAt"]
+                    opt_first_1h_high = bf_cross["optFirst1hHigh"]
+                    opt_first_1h_high_broken = bf_cross["optFirst1hHighBroken"]
+                    opt_first_1h_high_broken_at = bf_cross["optFirst1hHighBrokenAt"]
+                    bf_entry_trigger = bf_cross["entryTrigger"]
+                    bf_entry_at = bf_cross["entryTriggeredAt"]
+                    triggered = bool(bf_cross["entryReady"])
+                    if triggered:
+                        vwap_hit_at = bf_entry_at
+                        if bf_entry_trigger == "BOTH":
+                            trigger_source = "Spot 1H Low & Opt 1H High"
+                        elif bf_entry_trigger == "SPOT_1H_LOW":
+                            trigger_source = f"Spot 1H Low < ₹{(first_1h_low or 0):.2f}"
+                        else:
+                            trigger_source = f"Opt 1H High > ₹{(opt_first_1h_high or 0):.2f}"
+                else:
+                    first_1h_low = round(float(bars_1h[0]["low"]), 2) if bars_1h else None
+                    first_1h_low_broken = False
+                    first_1h_low_broken_at = None
+                    opt_bars = oc.get("bars") or []
+                    opt_first_1h_high = round(float(opt_bars[0]["high"]), 2) if opt_bars else None
+                    opt_first_1h_high_broken = False
+                    opt_first_1h_high_broken_at = None
+                    bf_entry_trigger = None
+                    triggered = touched_vwap
+
+                spot_low_broken = bool(task.get("spotLowBroken"))
+
+                if src == "bearish_futures":
+                    hv_val = float(setup.get("hvPct", 28.0)) / 100.0
+                    bf_plan = build_bearish_breakout_option_plan(
+                        pe_atm=oc,
+                        first_1h_low=first_1h_low,
+                        first_1h_low_broken=first_1h_low_broken,
+                        first_1h_low_broken_at=first_1h_low_broken_at,
+                        opt_first_1h_high=opt_first_1h_high,
+                        opt_first_1h_high_broken=opt_first_1h_high_broken,
+                        opt_first_1h_high_broken_at=opt_first_1h_high_broken_at,
+                        hv=hv_val,
+                    )
+                    opt_entry = bf_plan["entryPremium"]
+                    risk_per_unit = bf_plan["riskPerUnit"]
+                    targets = bf_plan["targets"]
+                    t1_price = bf_plan["target1Price"]
+                    t1_profit = bf_plan["target1ProfitPerLot"]
+                    t3_price = bf_plan["target3Price"]
+                    t3_profit = bf_plan["target3ProfitPerLot"]
+                    t1_label = bf_plan["target1Label"]
+                    t3_label = bf_plan["target3Label"]
+                    active_tsl_val = bf_plan["activeTsl"]
+                    capital_lot_val = bf_plan["capitalPerLot"]
+                    sl_val_lot = bf_plan["stopLossValuePerLot"]
+                    entry_rule_val = bf_plan["entryRule"]
+                    support_pivot_val = None
+                else:
+                    t1_label = t1["label"] if t1 else "R1"
+                    t3_label = t3["label"] if t3 else "R3"
+                    active_tsl_val = oc.get("activeTsl")
+                    capital_lot_val = round(opt_entry * lot_size, 2)
+                    sl_val_lot = round(risk_per_unit * lot_size, 2)
+                    entry_rule_val = None
+                    support_pivot_val = oc.get("supportPivot")
+
+                ang_cur = float(setup["vwapAngle"]["currentDeg"])
+                ang_passed = bool(
+                    setup["vwapAngle"]["passedAt1015"]
+                    or (ang_cur >= 45.0 if mode == "bullish" else ang_cur <= -45.0)
+                )
+                return {
+                    "symbol": setup["symbol"],
+                    "displaySymbol": setup["displaySymbol"],
+                    "sector": setup.get("sector"),
+                    "sectorConfirmation": setup.get("sectorConfirmation"),
+                    "mode": mode,
+                    "sourceScanner": src,
+                    "sourceLabel": source_label,
+                    "spotLowBroken": spot_low_broken,
+                    "prevDailyLow": task.get("prevDailyLow"),
+                    "spotLowBrokenAt": task.get("spotLowBrokenAt"),
+                    "first1hLow": first_1h_low,
+                    "first1hLowBroken": first_1h_low_broken,
+                    "first1hLowBrokenAt": first_1h_low_broken_at,
+                    "optFirst1hHigh": opt_first_1h_high,
+                    "optFirst1hHighBroken": opt_first_1h_high_broken,
+                    "optFirst1hHighBrokenAt": opt_first_1h_high_broken_at,
+                    "entryReady": triggered,
+                    "entryTrigger": bf_entry_trigger if src == "bearish_futures" else None,
+                    "entryRule": entry_rule_val,
+                    "signalSlot": setup.get("signalSlot") or task_signal_slot,
+                    "nextWaitSlot": setup.get("nextWaitSlot"),
+                    "triggerSource": trigger_source,
+                    "spotTriggerSource": spot_trig_src,
+                    "vwapHitAt": vwap_hit_at,
+                    "vwapLastHitAt": oc.get("vwapLastHitAt"),
+                    "vwapHitTimes": oc.get("vwapHitTimes") or [],
+                    "spotVwapHitAt": spot_vwap_hit_at,
+                    "spotVwapHitTimes": (setup.get("candle1015") or {}).get("vwapHitTimes") or [],
+                    "sessionDate": setup["sessionDate"],
+                    "spotClose": setup["spotClose"],
+                    "spotVwap": setup["currentVwap"],
+                    "contract": oc["contract"],
+                    "strikeKey": strike_key,
+                    "lotSize": lot_size,
+                    "expiryDate": oc.get("expiryDate"),
+                    "expiryLabel": oc.get("expiryLabel"),
+                    "dteDays": oc.get("dteDays"),
+                    "rolledToNextExpiry": oc.get("rolledToNextExpiry"),
+                    "touchedVwap": triggered,
+                    "touchedOptionVwapOnly": touched_vwap,
+                    "touched1015Vwap": bool(oc.get("touched1015Vwap")),
+                    "touchedCurrentVwap": bool(oc.get("touchedCurrentVwap")),
+                    "anglePassed": ang_passed,
+                    "vwapAngleDeg": ang_cur,
+                    "entryPremium": round(opt_entry, 2),
+                    "currentPremium": round(float(oc["currentPremium"]), 2),
+                    "priceSource": oc.get("priceSource"),
+                    "impliedVolPct": oc.get("impliedVolPct"),
+                    "supportPivot": support_pivot_val,
+                    "firstCandleLow": round(first_low, 2),
+                    "riskPerUnit": risk_per_unit,
+                    "capitalPerLot": capital_lot_val,
+                    "stopLossValuePerLot": sl_val_lot,
+                    "target1Label": t1_label,
+                    "target1Price": round(t1_price, 2),
+                    "target1ProfitPerLot": t1_profit,
+                    "target3Label": t3_label,
+                    "target3Price": round(t3_price, 2),
+                    "target3ProfitPerLot": t3_profit,
+                    "activeTsl": active_tsl_val,
+                    "targets": targets,
+                }
+            except Exception:
+                return None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, max(1, len(tasks)))) as pool:
+            futs = [pool.submit(_eval_one, task) for task in tasks]
+            for fut in concurrent.futures.as_completed(futs):
+                res = fut.result()
+                if res is not None:
+                    alerts.append(res)
+
+    alerts.sort(
+        key=lambda a: (
+            not a["touchedVwap"],
+            str(a.get("vwapHitAt") or "99:99"),
+            not a["anglePassed"],
+            a["sourceScanner"],
+            a["displaySymbol"],
+        )
+    )
+    triggered_count = sum(1 for a in alerts if a["touchedVwap"])
+    return {
+        "mode": default_mode,
+        "evaluatedCount": len(alerts),
+        "triggeredCount": triggered_count,
+        "durationMs": int((time.time() - start) * 1000),
+        "alerts": alerts,
+    }
+
+
+EXTRA_FNO_SYMBOLS = {
+    "TATAMOTORS.NS", "TMPV.NS", "ABREL.NS", "ATUL.NS", "BATAINDIA.NS",
+    "COROMANDEL.NS", "CHAMBLFERT.NS", "DEEPAKNTR.NS", "GNFC.NS", "GUJGASLTD.NS",
+    "HINDALCO.NS", "INDIACEM.NS", "IPCALAB.NS", "JKCEMENT.NS", "LALPATHLAB.NS",
+    "LTTS.NS", "METROPOLIS.NS", "NAVINFLUOR.NS", "NMDC.NS", "OBEROIRLTY.NS",
+    "PEL.NS", "PVRINOX.NS", "RAMCOCEM.NS", "RBLBANK.NS", "SUNTV.NS",
+    "TATACHEM.NS", "TATACOMM.NS", "TVSMOTOR.NS", "UBL.NS", "ZEEL.NS",
+    "BANKINDIA.NS", "INDIANB.NS", "MAHABANK.NS", "OFSS.NS", "PHOENIXLTD.NS",
+    "ATGL.NS", "SOLARINDS.NS", "BDL.NS", "MAZDOCK.NS", "COCHINSHIP.NS",
+    "HUDCO.NS", "IRFC.NS", "IREDA.NS", "NBCC.NS", "RVNL.NS", "SJVN.NS",
+    "SUZLON.NS", "INOXWIND.NS", "TITAGARH.NS", "POWERINDIA.NS", "PREMIERENE.NS",
+    "WAAREEENER.NS", "KAYNES.NS", "AMBER.NS", "HFCL.NS", "OIL.NS", "PPLPHARMA.NS",
+    "MANKIND.NS", "ZYDUSLIFE.NS", "PATANJALI.NS", "TIINDIA.NS", "UNOMINDA.NS",
+    "DMART.NS", "360ONE.NS", "NUVAMA.NS", "CAMS.NS", "KFINTECH.NS", "ANGELONE.NS",
+    "MCX.NS", "CDSL.NS", "BSE.NS", "IIFL.NS", "PNBHOUSING.NS", "POONAWALLA.NS",
+    "FORTIS.NS", "MAXHEALTH.NS", "BLUESTARCO.NS", "PGEL.NS", "ETERNAL.NS",
+    "JIOFIN.NS", "LICI.NS", "ICICIGI.NS", "ICICIPRULI.NS", "PRESTIGE.NS", "LODHA.NS",
+    "KPITTECH.NS", "CYIENT.NS", "COFORGE.NS", "PERSISTENT.NS", "MPHASIS.NS",
+    "LTIM.NS", "TATAELXSI.NS", "SRF.NS", "PIIND.NS", "UPL.NS", "AARTIIND.NS",
+    "ABCAPITAL.NS", "HDFCAMC.NS", "MFSL.NS", "SBICARD.NS", "LICHSGFIN.NS",
+    "TORNTPOWER.NS", "JSWENERGY.NS", "ADANIENSOL.NS", "ADANIGREEN.NS", "ADANIPOWER.NS",
+    "APLAPOLLO.NS", "HINDCOPPER.NS", "NATIONALUM.NS", "JINDALSTEL.NS", "SAIL.NS",
+    "KALYANKJIL.NS", "NYKAA.NS", "PAYTM.NS", "POLICYBZR.NS", "DELHIVERY.NS",
+    "CONCOR.NS", "GMRAIRPORT.NS", "INDUSTOWER.NS", "SONACOMS.NS", "EXIDEIND.NS",
+    "BALKRISIND.NS", "MRF.NS", "APOLLOTYRE.NS", "DIXON.NS", "POLYCAB.NS", "KEI.NS",
+    "CROMPTON.NS", "VOLTAS.NS", "HAVELLS.NS", "GRANULES.NS", "LAURUSLABS.NS",
+    "GLENMARK.NS", "ALKEM.NS", "TORNTPHARM.NS", "BIOCON.NS", "AUROPHARMA.NS",
+    "SYNGENE.NS", "PAGEIND.NS", "JUBLFOOD.NS", "UNITDSPR.NS", "VBL.NS",
+}
+
+FNO_EXCLUSION_SET = {sym for sym, _ in NSE_FUTURES_UNIVERSE} | EXTRA_FNO_SYMBOLS
+
+NON_FNO_CASH_UNIVERSE: List[Tuple[str, str]] = [
+    # Defence, Railways & Capital Goods (Cash Only)
+    ("GRSE.NS", "Defence"),
+    ("DATAPATTNS.NS", "Defence"),
+    ("PARAS.NS", "Defence"),
+    ("MTARTECH.NS", "Defence"),
+    ("ASTRAMICRO.NS", "Defence"),
+    ("DCXINDIA.NS", "Defence"),
+    ("ZENTEC.NS", "Defence"),
+    ("BEML.NS", "Capital Goods"),
+    ("RAILTEL.NS", "Railways"),
+    ("IRCON.NS", "Railways"),
+    ("RITES.NS", "Railways"),
+    ("TEXRAIL.NS", "Railways"),
+    ("JWL.NS", "Railways"),
+    ("ELECON.NS", "Capital Goods"),
+    ("TRITURBINE.NS", "Capital Goods"),
+    ("APARINDS.NS", "Capital Goods"),
+    ("THERMAX.NS", "Capital Goods"),
+    ("ELGIEQUIP.NS", "Capital Goods"),
+    ("CARBORUNIV.NS", "Industrial"),
+    ("GRINDWELL.NS", "Industrial"),
+    ("TIMKEN.NS", "Industrial"),
+    ("SKFINDIA.NS", "Industrial"),
+    ("SCHAEFFLER.NS", "Industrial"),
+    ("AIAENG.NS", "Industrial"),
+    ("HONAUT.NS", "Industrial"),
+    ("KIRLOSENG.NS", "Capital Goods"),
+    ("KIRLOSBROS.NS", "Capital Goods"),
+    ("KSB.NS", "Industrial"),
+    ("PRAJIND.NS", "Industrial"),
+    ("GRAPHITE.NS", "Industrial"),
+    ("HEG.NS", "Industrial"),
+    ("TDPOWERSYS.NS", "Capital Goods"),
+    ("SCHNEIDER.NS", "Capital Goods"),
+    ("VOLTAMP.NS", "Capital Goods"),
+    ("TARIL.NS", "Capital Goods"),
+    ("TRIVENI.NS", "Industrial"),
+    ("ISGEC.NS", "Capital Goods"),
+    ("INGERRAND.NS", "Industrial"),
+    # EMS, Tech & Digital (Cash Only)
+    ("SYRMA.NS", "EMS"),
+    ("AVALON.NS", "EMS"),
+    ("CENTUM.NS", "EMS"),
+    ("AFFLE.NS", "Digital Tech"),
+    ("TANLA.NS", "Digital Tech"),
+    ("ROUTE.NS", "Digital Tech"),
+    ("INTELLECT.NS", "IT Services"),
+    ("NEWGEN.NS", "IT Services"),
+    ("ZENSARTECH.NS", "IT Services"),
+    ("BSOFT.NS", "IT Services"),
+    ("SONATSOFTW.NS", "IT Services"),
+    ("MASTEK.NS", "IT Services"),
+    ("LATENTVIEW.NS", "Analytics"),
+    ("RATEGAIN.NS", "Digital Tech"),
+    ("HAPPSTMNDS.NS", "IT Services"),
+    ("NETWEB.NS", "Tech Hardware"),
+    ("AURIONPRO.NS", "IT Services"),
+    ("DATAMATICS.NS", "IT Services"),
+    ("MAPMYINDIA.NS", "Digital Tech"),
+    ("INDIAMART.NS", "Internet"),
+    ("JUSTDIAL.NS", "Internet"),
+    ("CARTRADE.NS", "Internet"),
+    ("TBOTEK.NS", "Internet"),
+    ("IXIGO.NS", "Internet"),
+    # Specialty Chemicals & Fertilizers (Cash Only)
+    ("AETHER.NS", "Chemicals"),
+    ("CLEAN.NS", "Chemicals"),
+    ("FINEORG.NS", "Chemicals"),
+    ("GALAXYSURF.NS", "Chemicals"),
+    ("ROSSARI.NS", "Chemicals"),
+    ("VINATIORGA.NS", "Chemicals"),
+    ("ALKYLAMINE.NS", "Chemicals"),
+    ("BALAMINES.NS", "Chemicals"),
+    ("FLUOROCHEM.NS", "Chemicals"),
+    ("LXCHEM.NS", "Chemicals"),
+    ("NOCIL.NS", "Chemicals"),
+    ("SUDARSCHEM.NS", "Chemicals"),
+    ("SUMICHEM.NS", "Agrochem"),
+    ("RALLIS.NS", "Agrochem"),
+    ("BAYERCROP.NS", "Agrochem"),
+    ("BASF.NS", "Chemicals"),
+    ("CASTROLIND.NS", "Lubricants"),
+    ("GULFOILLUB.NS", "Lubricants"),
+    ("PCBL.NS", "Chemicals"),
+    ("ANURAS.NS", "Chemicals"),
+    ("NEOGEN.NS", "Chemicals"),
+    ("EPIGRAL.NS", "Chemicals"),
+    ("DEEPAKFERT.NS", "Fertilizers"),
+    ("GSFC.NS", "Fertilizers"),
+    ("RCF.NS", "Fertilizers"),
+    ("NFL.NS", "Fertilizers"),
+    ("PARADEEP.NS", "Fertilizers"),
+    # Healthcare, Hospitals & Pharma (Cash Only)
+    ("MEDANTA.NS", "Healthcare"),
+    ("KIMS.NS", "Healthcare"),
+    ("NH.NS", "Healthcare"),
+    ("ASTERDM.NS", "Healthcare"),
+    ("YATHARTH.NS", "Healthcare"),
+    ("JLHL.NS", "Healthcare"),
+    ("RAINBOW.NS", "Healthcare"),
+    ("THYROCARE.NS", "Diagnostics"),
+    ("VIJAYA.NS", "Diagnostics"),
+    ("AJANTPHARM.NS", "Pharma"),
+    ("JBCHEPHARM.NS", "Pharma"),
+    ("ERIS.NS", "Pharma"),
+    ("NATCOPHARM.NS", "Pharma"),
+    ("ABBOTINDIA.NS", "Pharma"),
+    ("PFIZER.NS", "Pharma"),
+    ("SANOFI.NS", "Pharma"),
+    ("GLAXO.NS", "Pharma"),
+    ("ASTRAZEN.NS", "Pharma"),
+    ("CONCORDBIO.NS", "Pharma"),
+    ("CAPLIPOINT.NS", "Pharma"),
+    ("NEULANDLAB.NS", "Pharma"),
+    ("MARKSANS.NS", "Pharma"),
+    ("AKUMS.NS", "Pharma"),
+    ("BLUEJET.NS", "Pharma"),
+    # Banking, Financials, Insurance & AMC (Cash Only)
+    ("IOB.NS", "Banking"),
+    ("UCOBANK.NS", "Banking"),
+    ("CENTRALBK.NS", "Banking"),
+    ("PSB.NS", "Banking"),
+    ("KARURVYSYA.NS", "Banking"),
+    ("CUB.NS", "Banking"),
+    ("KTKBANK.NS", "Banking"),
+    ("SOUTHBANK.NS", "Banking"),
+    ("J&KBANK.NS", "Banking"),
+    ("UJJIVANSFB.NS", "Banking"),
+    ("EQUITASBNK.NS", "Banking"),
+    ("CREDITACC.NS", "Financials"),
+    ("FIVESTAR.NS", "Financials"),
+    ("APTUS.NS", "Housing Finance"),
+    ("HOMEFIRST.NS", "Housing Finance"),
+    ("AAVAS.NS", "Housing Finance"),
+    ("CANFINHOME.NS", "Housing Finance"),
+    ("MOTILALOFS.NS", "Financials"),
+    ("ANANDRATHI.NS", "Financials"),
+    ("NAM-INDIA.NS", "AMC"),
+    ("UTIAMC.NS", "AMC"),
+    ("ABSLAMC.NS", "AMC"),
+    ("GICRE.NS", "Insurance"),
+    ("NIACL.NS", "Insurance"),
+    ("STARHEALTH.NS", "Insurance"),
+    ("GODIGIT.NS", "Insurance"),
+    ("SUNDARMFIN.NS", "NBFC"),
+    ("CHOLAHLDNG.NS", "Financials"),
+    # Infra, Power, Metals & Building Materials (Cash Only)
+    ("KNRCON.NS", "Infrastructure"),
+    ("PNCINFRA.NS", "Infrastructure"),
+    ("HGINFRA.NS", "Infrastructure"),
+    ("GRINFRA.NS", "Infrastructure"),
+    ("ITDCEM.NS", "Infrastructure"),
+    ("AHLUCONT.NS", "Infrastructure"),
+    ("NCC.NS", "Infrastructure"),
+    ("KPIL.NS", "Infrastructure"),
+    ("KEC.NS", "Infrastructure"),
+    ("ENGINERSIN.NS", "Infrastructure"),
+    ("WELCORP.NS", "Metals"),
+    ("RATNAMANI.NS", "Metals"),
+    ("MAHSEAMLES.NS", "Metals"),
+    ("JINDALSAW.NS", "Metals"),
+    ("USHAMART.NS", "Metals"),
+    ("JSL.NS", "Metals"),
+    ("GPIL.NS", "Metals"),
+    ("SARDAEN.NS", "Metals"),
+    ("MOIL.NS", "Metals & Mining"),
+    ("GMDCLTD.NS", "Metals & Mining"),
+    ("GRAVITA.NS", "Metals"),
+    ("NLCINDIA.NS", "Power"),
+    ("CESC.NS", "Power"),
+    ("JSWINFRA.NS", "Infrastructure"),
+    ("GPPL.NS", "Infrastructure"),
+    ("CERA.NS", "Building Materials"),
+    ("KAJARIACER.NS", "Building Materials"),
+    ("CENTURYPLY.NS", "Building Materials"),
+    ("FINCABLES.NS", "Cables"),
+    ("FINPIPE.NS", "Pipes"),
+    ("PRINCEPIPE.NS", "Pipes"),
+    ("JKLAKSHMI.NS", "Cement"),
+    ("BIRLACORPN.NS", "Cement"),
+    ("STARCEMENT.NS", "Cement"),
+    # Consumer, Retail, Hotels & Auto Ancillary (Cash Only)
+    ("MANYAVAR.NS", "Retail"),
+    ("TRIDENT.NS", "Textiles"),
+    ("KPRMILL.NS", "Textiles"),
+    ("VTL.NS", "Textiles"),
+    ("GOKEX.NS", "Textiles"),
+    ("RAYMOND.NS", "Textiles"),
+    ("ETHOSLTD.NS", "Retail"),
+    ("SENCO.NS", "Retail"),
+    ("CAMPUS.NS", "Consumer"),
+    ("METROBRAND.NS", "Retail"),
+    ("RELAXO.NS", "Consumer"),
+    ("CHALET.NS", "Hospitality"),
+    ("EIHOTEL.NS", "Hospitality"),
+    ("LEMONTREE.NS", "Hospitality"),
+    ("DEVYANI.NS", "QSR"),
+    ("SAPPHIRE.NS", "QSR"),
+    ("WESTLIFE.NS", "QSR"),
+    ("DOMS.NS", "Consumer"),
+    ("CELLO.NS", "Consumer"),
+    ("TTKPRESTIG.NS", "Consumer"),
+    ("WHIRLPOOL.NS", "Consumer Durables"),
+    ("BAJAJELEC.NS", "Electricals"),
+    ("VGUARD.NS", "Electricals"),
+    ("JYOTHYLAB.NS", "FMCG"),
+    ("EMAMILTD.NS", "FMCG"),
+    ("HONASA.NS", "Consumer"),
+    ("ENDURANCE.NS", "Auto Ancillary"),
+    ("CRAFTSMAN.NS", "Auto Ancillary"),
+    ("GABRIEL.NS", "Auto Ancillary"),
+    ("JAMNAAUTO.NS", "Auto Ancillary"),
+    ("SUPRAJIT.NS", "Auto Ancillary"),
+    ("SANSERA.NS", "Auto Ancillary"),
+    ("VARROC.NS", "Auto Ancillary"),
+    ("CEATLTD.NS", "Tyres"),
+    ("JKTYRE.NS", "Tyres"),
+]
+
+
+def fetch_live_fno_exclusion_set(use_cache: bool = True) -> set:
+    cache_key = "live_nse_fno_set"
+    if use_cache:
+        cached = _read_cache(cache_key)
+        if cached and isinstance(cached, list):
+            return set(cached) | FNO_EXCLUSION_SET
+
+    live_set = set(FNO_EXCLUSION_SET)
+    try:
+        req = urllib.request.Request(
+            "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv",
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept": "text/csv,*/*",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            txt = resp.read().decode("utf-8", "ignore")
+        for line in txt.splitlines()[1:]:
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 2 and parts[1]:
+                sym = parts[1].upper()
+                if sym not in ("SYMBOL", "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"):
+                    live_set.add(f"{sym}.NS")
+        _write_cache(cache_key, sorted(list(live_set)))
+    except Exception:
+        pass
+    return live_set
+
+
+def _is_etf_or_non_stock(symbol: str) -> bool:
+    s = symbol.upper().replace(".NS", "")
+    etf_tokens = ("BEES", "ETF", "IETF", "GOLD", "SILVER", "NIFTY", "SENSEX", "LIQUID", "GILT", "GROWWNIFTY", "GROWWPSU", "GROWWRLTY", "EBANK", "BFSI", "EQUAL50", "HEALTHCARE")
+    return any(tok in s for tok in etf_tokens)
+
+
+def fetch_moneycontrol_nse_52w_high_cash(use_cache: bool = True) -> Tuple[List[Tuple[str, str]], Dict[str, Dict[str, Any]], int]:
+    """
+    Fetches live stocks strictly from:
+    https://www.moneycontrol.com/stocks/market-stats/52-week-high-nse/?indexName=All%2520NSE&id=-2
+    and excludes all NSE F&O stocks so only Non-F&O Cash equities remain.
+    """
+    cache_key = "mc_all_nse_52w_high_cash_only"
+    fno_set = fetch_live_fno_exclusion_set(use_cache=use_cache)
+    if use_cache:
+        cached = _read_cache(cache_key)
+        if isinstance(cached, dict) and isinstance(cached.get("items"), list):
+            targets: List[Tuple[str, str]] = []
+            meta: Dict[str, Dict[str, Any]] = {}
+            excluded = int(cached.get("excludedFno", 0))
+            for item in cached["items"]:
+                sym = str(item.get("symbol", ""))
+                if not sym:
+                    continue
+                if sym in fno_set or sym.startswith("^"):
+                    excluded += 1
+                    continue
+                targets.append((sym, item.get("sector", "Cash Equity")))
+                meta[sym] = item
+            return (targets, meta, excluded)
+
+    import re as _re
+    discovered: Dict[str, Dict[str, Any]] = {}
+    excluded_fno = 0
+
+    try:
+        mc_url = "https://www.moneycontrol.com/stocks/market-stats/52-week-high-nse/?indexName=All%2520NSE&id=-2"
+        req = urllib.request.Request(
+            mc_url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Accept": "text/html,application/xhtml+xml",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            html = resp.read().decode("utf-8", "ignore")
+        m = _re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, _re.S)
+        if m:
+            nd = json.loads(m.group(1))
+            rows = (
+                nd.get("props", {})
+                .get("pageProps", {})
+                .get("marketStatsData", {})
+                .get("marketStatsOverviewData", {})
+                .get("list", [])
+            )
+            for row in rows:
+                raw_sym = str(row.get("symbol", "")).strip().upper()
+                if not raw_sym or row.get("type") != "Stock" or _is_etf_or_non_stock(raw_sym):
+                    continue
+                ns_sym = normalize_symbol(raw_sym)
+                if ns_sym in fno_set:
+                    excluded_fno += 1
+                    continue
+                discovered[ns_sym] = {
+                    "symbol": ns_sym,
+                    "sector": SYMBOL_TO_RAW_SECTOR.get(ns_sym, "Cash Equity"),
+                    "source": "Moneycontrol All-NSE 52W High",
+                    "mcVolMult": row.get("volMultiplier"),
+                    "mcMcapCr": row.get("mcap"),
+                    "mcWk52High": row.get("wk52High"),
+                }
+    except Exception:
+        pass
+
+    if discovered:
+        cached_payload = {
+            "items": list(discovered.values()),
+            "excludedFno": excluded_fno,
+        }
+        try:
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            with open(os.path.join(CACHE_DIR, f"{cache_key}.json"), "w", encoding="utf-8") as f:
+                json.dump(cached_payload, f)
+        except Exception:
+            pass
+        targets = [(item["symbol"], item["sector"]) for item in cached_payload["items"]]
+        return (targets, discovered, excluded_fno)
+
+    # Fallback only if Moneycontrol cannot be reached
+    fallback = [(sym, sec) for sym, sec in NON_FNO_CASH_UNIVERSE if sym not in fno_set]
+    return (fallback, {}, excluded_fno)
+
+
+def build_swing_universe(
+    universe_id: str,
+    custom_symbols: Optional[List[str]] = None,
+    use_cache: bool = True,
+) -> Tuple[str, List[Tuple[str, str]], int, Dict[str, Dict[str, Any]]]:
+    fno_set = fetch_live_fno_exclusion_set(use_cache=use_cache)
+    excluded_count = 0
+
+    if universe_id == "custom" and custom_symbols:
+        cleaned: List[Tuple[str, str]] = []
+        seen = set()
+        for raw in custom_symbols:
+            if not raw.strip():
+                continue
+            sym = normalize_symbol(raw)
+            if sym in fno_set or sym.startswith("^"):
+                excluded_count += 1
+                continue
+            if sym not in seen:
+                seen.add(sym)
+                cleaned.append((sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Cash Equity")))
+        return ("Custom Non-F&O Cash Watchlist", cleaned, excluded_count, {})
+
+    if universe_id == "mc_nse_52w":
+        targets, meta, mc_excluded = fetch_moneycontrol_nse_52w_high_cash(use_cache=use_cache)
+        return (
+            f"Moneycontrol All-NSE 52W/ATH Cash ({len(targets)})",
+            targets,
+            mc_excluded,
+            meta,
+        )
+
+    seen = set()
+    cash_only: List[Tuple[str, str]] = []
+    for sym, sec in NON_FNO_CASH_UNIVERSE:
+        if sym in fno_set or sym.startswith("^"):
+            excluded_count += 1
+            continue
+        if sym not in seen:
+            seen.add(sym)
+            cash_only.append((sym, sec))
+
+    if universe_id == "focus_cash":
+        return ("Top Non-F&O Cash Movers (100)", cash_only[:100], excluded_count, {})
+
+    return (f"All Curated Non-F&O Cash Stocks ({len(cash_only)})", cash_only, excluded_count, {})
+
+
+def compute_ema_series(values: List[float], period: int) -> List[Optional[float]]:
+    n = len(values)
+    out: List[Optional[float]] = [None] * n
+    if period <= 0 or n < period:
+        return out
+    seed = sum(values[:period]) / period
+    out[period - 1] = seed
+    k = 2.0 / (period + 1)
+    prev = seed
+    for i in range(period, n):
+        prev = values[i] * k + prev * (1.0 - k)
+        out[i] = prev
+    return out
+
+
+def compute_atr_series(bars: List[Dict[str, Any]], period: int) -> List[Optional[float]]:
+    n = len(bars)
+    out: List[Optional[float]] = [None] * n
+    if period <= 0 or n < period:
+        return out
+    trs: List[float] = []
+    for i in range(n):
+        h = float(bars[i]["high"])
+        l = float(bars[i]["low"])
+        if i == 0:
+            tr = h - l
+        else:
+            pc = float(bars[i - 1]["close"])
+            tr = max(h - l, abs(h - pc), abs(l - pc))
+        trs.append(tr)
+    atr = sum(trs[:period]) / period
+    out[period - 1] = atr
+    for i in range(period, n):
+        atr = ((atr * (period - 1)) + trs[i]) / period
+        out[i] = atr
+    return out
+
+
+def compute_keltner_channel(
+    bars: List[Dict[str, Any]],
+    length: int = 50,
+    mult: float = 5.0,
+) -> List[Dict[str, Any]]:
+    closes = [float(b["close"]) for b in bars]
+    ema_vals = compute_ema_series(closes, length)
+    atr_vals = compute_atr_series(bars, length)
+    out: List[Dict[str, Any]] = []
+    for i, b in enumerate(bars):
+        mid = ema_vals[i]
+        atr = atr_vals[i]
+        if mid is not None and atr is not None:
+            kc_mid = round(mid, 2)
+            kc_up = round(mid + mult * atr, 2)
+            kc_lo = round(mid - mult * atr, 2)
+        else:
+            kc_mid = None
+            kc_up = None
+            kc_lo = None
+        out.append({
+            **b,
+            "kcUpper": kc_up,
+            "kcMiddle": kc_mid,
+            "kcLower": kc_lo,
+        })
+    return out
+
+
+def evaluate_swing_stock(
+    symbol: str,
+    sector: str,
+    high_scope: str,
+    vol_lookback: int,
+    include_near: bool,
+    use_cache: bool,
+    source_meta: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    weekly_raw = fetch_yahoo_bars(symbol, "1wk", "10y", use_cache=use_cache)
+    if not weekly_raw or len(weekly_raw) < 8:
+        return None
+
+    weekly_by_date: Dict[str, Dict[str, Any]] = {}
+    for b in weekly_raw:
+        if b["close"] > 0 and b["high"] > 0:
+            weekly_by_date[b["date"]] = b
+    weekly = [weekly_by_date[k] for k in sorted(weekly_by_date.keys())]
+    if len(weekly) < 8:
+        return None
+
+    w_cur = weekly[-1]
+    w_prev = weekly[-2]
+    prior_weekly = weekly[:-1]
+    ath_high = max(b["high"] for b in prior_weekly)
+    w52_slice = prior_weekly[-52:] if len(prior_weekly) >= 52 else prior_weekly
+    w52_high = max(b["high"] for b in w52_slice)
+
+    near_ath = w_cur["high"] >= ath_high * 0.98 or w_cur["close"] >= ath_high * 0.98
+    near_52w = w_cur["high"] >= w52_high * 0.98 or w_cur["close"] >= w52_high * 0.98
+    at_weekly_ath = w_cur["high"] >= ath_high * 0.995 or w_prev["high"] >= ath_high * 0.995
+    at_weekly_52w = w_cur["high"] >= w52_high * 0.995 or w_prev["high"] >= w52_high * 0.995
+
+    weekly_price_ok = at_weekly_ath if high_scope == "ath_only" else (at_weekly_ath or at_weekly_52w)
+    if not include_near and not (near_ath or near_52w):
+        return None
+
+    # Highest weekly volume check vs prior N weeks
+    w_recent_bars = weekly[-2:]
+    w_recent_peak_vol = max(int(b["volume"]) for b in w_recent_bars)
+    w_prior_window = [int(b["volume"]) for b in weekly[-(vol_lookback + 2):-2] if b["volume"] > 0]
+    if not w_prior_window:
+        w_prior_window = [int(b["volume"]) for b in weekly[:-2] if b["volume"] > 0][-vol_lookback:]
+    w_prior_max_vol = max(w_prior_window) if w_prior_window else 0
+    weekly_vol_ok = w_prior_max_vol > 0 and w_recent_peak_vol > w_prior_max_vol
+    weekly_beat_count = sum(1 for v in reversed(w_prior_window) if w_recent_peak_vol > v)
+    weekly_vol_ratio = round((w_recent_peak_vol / w_prior_max_vol), 2) if w_prior_max_vol > 0 else 0.0
+    weekly_ok = weekly_price_ok and weekly_vol_ok
+
+    if not include_near and not weekly_ok:
+        return None
+
+    daily = fetch_yahoo_bars(symbol, "1d", "5y", use_cache=use_cache)
+    if not daily or len(daily) < 20:
+        return None
+
+    d_cur = daily[-1]
+    d_prior = daily[:-1]
+    d_ath_high = max(b["high"] for b in d_prior)
+    d_52w_high = max(b["high"] for b in d_prior[-252:]) if len(d_prior) >= 252 else d_ath_high
+    d_breakout_target = d_ath_high if high_scope == "ath_only" else d_52w_high
+
+    # Matches Moneycontrol 52-Week High logic (Day High >= 52W/ATH High or Close breaking out)
+    d_price_breakout = (
+        d_cur["high"] >= d_breakout_target * 0.998
+        or d_cur["close"] >= d_breakout_target * 0.995
+    ) and (d_cur["high"] > d_prior[-1]["high"] or d_cur["close"] > d_prior[-1]["high"])
+
+    # Highest daily volume check vs prior N days
+    d_prior_window = [int(b["volume"]) for b in d_prior[-vol_lookback:] if b["volume"] > 0]
+    d_prior_max_vol = max(d_prior_window) if d_prior_window else 0
+    daily_vol_ok = d_prior_max_vol > 0 and int(d_cur["volume"]) > d_prior_max_vol
+    daily_beat_count = sum(1 for v in reversed(d_prior_window) if int(d_cur["volume"]) > v)
+    daily_vol_ratio = round((d_cur["volume"] / d_prior_max_vol), 2) if d_prior_max_vol > 0 else 0.0
+    daily_ok = d_price_breakout and daily_vol_ok
+
+    if not include_near and not daily_ok:
+        return None
+
+    hourly_raw = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
+    if not hourly_raw or len(hourly_raw) < 60:
+        return None
+
+    hourly_kc = compute_keltner_channel(hourly_raw, length=50, mult=5.0)
+    h_cur = hourly_kc[-1]
+    kc_up = h_cur.get("kcUpper")
+    kc_mid = h_cur.get("kcMiddle")
+    kc_lo = h_cur.get("kcLower")
+    if kc_up is None or kc_mid is None or kc_lo is None:
+        return None
+
+    # Latest 1H candle must close completely above Keltner Channel (50, 5) with zero touch
+    no_touch_above_kc = (
+        h_cur["low"] > kc_up
+        and h_cur["open"] > kc_up
+        and h_cur["close"] > kc_up
+    )
+
+    # Prior sessions' full 1H bars for fair peak-volume baseline
+    session_date = h_cur["date"]
+    h_prior_day_bars = [
+        int(b["volume"])
+        for b in hourly_kc
+        if b["date"] < session_date and b["volume"] > 0 and b.get("hhmm") != "15:15"
+    ]
+    h_prior_window = h_prior_day_bars[-vol_lookback:] if h_prior_day_bars else [
+        int(b["volume"]) for b in hourly_kc[:-1] if b["volume"] > 0 and b.get("hhmm") != "15:15"
+    ][-vol_lookback:]
+    h_prior_max_vol = max(h_prior_window) if h_prior_window else 0
+
+    # Check peak 1H volume across today's no-touch above-KC candles (or scaled 15:15 candle)
+    today_no_touch_vols = [
+        int(b["volume"] * 4) if b.get("hhmm") == "15:15" else int(b["volume"])
+        for b in hourly_kc
+        if b["date"] == session_date
+        and b.get("kcUpper") is not None
+        and b["low"] > b["kcUpper"]
+        and b["open"] > b["kcUpper"]
+        and b["close"] > b["kcUpper"]
+    ]
+    cur_eff_vol = int(h_cur["volume"] * 4) if h_cur.get("hhmm") == "15:15" else int(h_cur["volume"])
+    effective_h_vol = max(today_no_touch_vols) if today_no_touch_vols else cur_eff_vol
+
+    hourly_vol_ok = h_prior_max_vol > 0 and effective_h_vol > h_prior_max_vol
+    hourly_beat_count = sum(1 for v in reversed(h_prior_window) if effective_h_vol > v)
+    hourly_vol_ratio = round((effective_h_vol / h_prior_max_vol), 2) if h_prior_max_vol > 0 else 0.0
+    hourly_ok = no_touch_above_kc and hourly_vol_ok
+
+    if not include_near and not hourly_ok:
+        return None
+
+    prev_close = d_prior[-1]["close"] if d_prior else d_cur["open"]
+    change_pct = round(((d_cur["close"] - prev_close) / prev_close) * 100.0, 2) if prev_close else 0.0
+    above_kc_pct = round(((h_cur["low"] - kc_up) / kc_up) * 100.0, 2) if kc_up else 0.0
+    checks_passed = int(weekly_ok) + int(daily_ok) + int(hourly_ok)
+    if include_near and checks_passed == 0 and not (weekly_price_ok or no_touch_above_kc):
+        return None
+    high_tag = "All-Time High" if d_cur["high"] >= d_ath_high * 0.995 else "52-Week High"
+
+    # Swing Entry & Stop Loss Plan:
+    # Signal = 1H candle completely outside KC(50,5) with high volume
+    # Entry = Open of the NEXT 1H candle
+    # Stop Loss = Whenever price touches KC Middle line (EMA 50)
+    def _is_above_kc_no_touch(bar: Dict[str, Any]) -> bool:
+        ku = bar.get("kcUpper")
+        return ku is not None and bar["low"] > ku and bar["open"] > ku and bar["close"] > ku
+
+    sig_idx: Optional[int] = None
+    # Scan recent 30 bars for the start of the active/latest high-volume KC(50,5) no-touch breakout
+    scan_start = max(50, len(hourly_kc) - 30)
+    for idx in range(scan_start, len(hourly_kc)):
+        b = hourly_kc[idx]
+        if not _is_above_kc_no_touch(b):
+            continue
+        prior_vols = [
+            int(x["volume"])
+            for x in hourly_kc[:idx]
+            if x["date"] < b["date"] and x["volume"] > 0 and x.get("hhmm") != "15:15"
+        ][-vol_lookback:]
+        if not prior_vols:
+            prior_vols = [
+                int(x["volume"])
+                for x in hourly_kc[max(0, idx - vol_lookback):idx]
+                if x["volume"] > 0 and x.get("hhmm") != "15:15"
+            ]
+        p_max = max(prior_vols) if prior_vols else 0
+        b_vol = int(b["volume"] * 4) if b.get("hhmm") == "15:15" else int(b["volume"])
+        if p_max > 0 and b_vol > p_max:
+            # Prefer the first signal bar of an unbroken no-touch streak (or current session)
+            if sig_idx is None or not _is_above_kc_no_touch(hourly_kc[idx - 1]):
+                sig_idx = idx
+
+    sl_price = round(float(kc_mid), 2)
+    sl_buffer_pct = round(((d_cur["close"] - sl_price) / sl_price) * 100.0, 2) if sl_price else 0.0
+
+    if sig_idx is not None:
+        sig_bar = hourly_kc[sig_idx]
+        sig_time = sig_bar["time"]
+        sig_close = round(float(sig_bar["close"]), 2)
+        sig_vol = int(sig_bar["volume"] * 4) if sig_bar.get("hhmm") == "15:15" else int(sig_bar["volume"])
+        if sig_idx + 1 < len(hourly_kc):
+            entry_bar = hourly_kc[sig_idx + 1]
+            entry_status = "ACTIVE"
+            entry_time = entry_bar["time"]
+            entry_price = round(float(entry_bar["open"]), 2)
+            sl_touched = any(
+                x.get("kcMiddle") is not None and x["low"] <= float(x["kcMiddle"])
+                for x in hourly_kc[sig_idx + 1:]
+            )
+            pnl_pct = round(((d_cur["close"] - entry_price) / entry_price) * 100.0, 2) if entry_price else 0.0
+        else:
+            entry_status = "PENDING_NEXT_CANDLE"
+            entry_time = "Next 1H Open"
+            entry_price = sig_close
+            sl_touched = False
+            pnl_pct = 0.0
+        risk_per_share = round(max(0.0, entry_price - sl_price), 2)
+        risk_pct = round(((entry_price - sl_price) / entry_price) * 100.0, 2) if entry_price else 0.0
+    else:
+        sig_time = None
+        sig_close = None
+        sig_vol = None
+        entry_status = "WATCHING"
+        entry_time = None
+        entry_price = None
+        sl_touched = bool(h_cur["low"] <= sl_price)
+        pnl_pct = None
+        risk_per_share = None
+        risk_pct = None
+
+    return {
+        "symbol": symbol,
+        "displaySymbol": display_name(symbol),
+        "sector": sector,
+        "sourceTag": (source_meta or {}).get("source", "NSE Cash Equity"),
+        "lastPrice": round(d_cur["close"], 2),
+        "changePct": change_pct,
+        "lastBarTime": h_cur["time"],
+        "highTag": high_tag,
+        "checksPassed": checks_passed,
+        "allPassed": checks_passed == 3,
+        "swingPlan": {
+            "status": entry_status,
+            "signalTime": sig_time,
+            "signalClose": sig_close,
+            "signalVolume": sig_vol,
+            "entryTime": entry_time,
+            "entryPrice": entry_price,
+            "stopLossPrice": sl_price,
+            "slTouched": sl_touched,
+            "slBufferPct": sl_buffer_pct,
+            "riskPerShare": risk_per_share,
+            "riskPct": risk_pct,
+            "pnlFromEntryPct": pnl_pct,
+        },
+        "weekly": {
+            "passed": weekly_ok,
+            "pricePassed": weekly_price_ok,
+            "volumePassed": weekly_vol_ok,
+            "close": round(w_cur["close"], 2),
+            "high": round(w_cur["high"], 2),
+            "athHigh": round(ath_high, 2),
+            "w52High": round(w52_high, 2),
+            "volume": w_recent_peak_vol,
+            "priorHighestVolume": w_prior_max_vol,
+            "beatBarsCount": weekly_beat_count,
+            "lookbackBars": len(w_prior_window),
+            "volumeRatio": weekly_vol_ratio,
+        },
+        "daily": {
+            "passed": daily_ok,
+            "pricePassed": d_price_breakout,
+            "volumePassed": daily_vol_ok,
+            "close": round(d_cur["close"], 2),
+            "high": round(d_cur["high"], 2),
+            "breakoutLevel": round(d_breakout_target, 2),
+            "volume": int(d_cur["volume"]),
+            "priorHighestVolume": d_prior_max_vol,
+            "beatBarsCount": daily_beat_count,
+            "lookbackBars": len(d_prior_window),
+            "volumeRatio": daily_vol_ratio,
+        },
+        "hourly": {
+            "passed": hourly_ok,
+            "noTouchAboveKc": no_touch_above_kc,
+            "volumePassed": hourly_vol_ok,
+            "time": h_cur["time"],
+            "open": round(h_cur["open"], 2),
+            "high": round(h_cur["high"], 2),
+            "low": round(h_cur["low"], 2),
+            "close": round(h_cur["close"], 2),
+            "volume": effective_h_vol,
+            "priorHighestVolume": h_prior_max_vol,
+            "beatBarsCount": hourly_beat_count,
+            "lookbackBars": len(h_prior_window),
+            "volumeRatio": hourly_vol_ratio,
+            "kcUpper": kc_up,
+            "kcMiddle": kc_mid,
+            "kcLower": kc_lo,
+            "aboveKcGapPct": above_kc_pct,
+            "bars": hourly_kc[-45:],
+        },
+    }
+
+
+def run_swing_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    start = time.time()
+    cfg = config or {}
+    universe_id = str(cfg.get("universe", "mc_nse_52w"))
+    custom_symbols = cfg.get("customSymbols") or []
+    high_scope = "ath_only" if str(cfg.get("highScope", "ath_or_52w")) == "ath_only" else "ath_or_52w"
+    try:
+        vol_lookback = max(5, min(60, int(cfg.get("volLookback", 20))))
+    except (TypeError, ValueError):
+        vol_lookback = 20
+    include_near = bool(cfg.get("includeNear", False))
+    use_cache = not bool(cfg.get("forceRefresh", False))
+
+    universe_label, targets, excluded_fno_count, source_meta_map = build_swing_universe(
+        universe_id, custom_symbols, use_cache=use_cache
+    )
+    market_info = get_market_status(use_cache=use_cache)
+    results: List[Dict[str, Any]] = []
+
+    max_workers = min(8, max(2, len(targets)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = [
+            pool.submit(
+                evaluate_swing_stock,
+                sym,
+                sec,
+                high_scope,
+                vol_lookback,
+                include_near,
+                use_cache,
+                source_meta_map.get(sym),
+            )
+            for sym, sec in targets
+        ]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                res = fut.result()
+                if res is not None:
+                    results.append(res)
+            except Exception:
+                pass
+
+    results.sort(
+        key=lambda r: (
+            -int(r["allPassed"]),
+            -int(r["checksPassed"]),
+            -float(r["hourly"]["volumeRatio"]),
+            -float(r["daily"]["volumeRatio"]),
+            r["displaySymbol"],
+        )
+    )
+
+    return {
+        "scannedAt": datetime.now(timezone.utc).isoformat(),
+        "universeId": universe_id,
+        "universeLabel": universe_label,
+        "universeCount": len(targets),
+        "excludedFnoCount": excluded_fno_count,
+        "highScope": high_scope,
+        "volLookback": vol_lookback,
+        "includeNear": include_near,
+        "keltner": {"length": 50, "multiplier": 5.0},
+        "marketStatus": market_info["marketStatus"],
+        "lastTradingDate": market_info["lastTradingDate"],
+        "lastTradingBarTime": market_info["lastTradingBarTime"],
+        "matchedCount": len(results),
+        "strictCount": sum(1 for r in results if r["allPassed"]),
+        "durationMs": int((time.time() - start) * 1000),
+        "results": results,
+    }
+
+
+def build_bearish_futures_universe(
+    universe_id: str,
+    custom_symbols: Optional[List[str]] = None,
+    use_cache: bool = True,
+) -> Tuple[str, List[Tuple[str, str]]]:
+    if universe_id == "custom" and custom_symbols:
+        cleaned: List[Tuple[str, str]] = []
+        seen = set()
+        for raw in custom_symbols:
+            if not raw.strip():
+                continue
+            sym = normalize_symbol(raw)
+            if sym.startswith("^"):
+                continue
+            if sym not in seen:
+                seen.add(sym)
+                cleaned.append((sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Futures")))
+        return ("Custom Futures Watchlist", cleaned)
+
+    if universe_id in ("nifty50_fno", "bank_fin_fno"):
+        lbl, subset = build_universe(universe_id, custom_symbols)
+        return (lbl, [(s, sec) for s, sec in subset if not s.startswith("^")])
+
+    # Full NSE Futures equity universe (official NSE F&O CSV + NSE_FUTURES_UNIVERSE, no indices)
+    fno_set = fetch_live_fno_exclusion_set(use_cache=use_cache)
+    merged_syms = sorted({s for s in fno_set if not s.startswith("^")} | {s for s, _ in NSE_FUTURES_UNIVERSE if not s.startswith("^")})
+    targets = [(sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Futures")) for sym in merged_syms]
+    return (f"All NSE Futures Stocks ({len(targets)})", targets)
+
+
+def evaluate_bearish_futures_stock(
+    symbol: str,
+    sector: str,
+    min_close: float = 100.0,
+    min_volume: int = 500000,
+    use_cache: bool = True,
+) -> Optional[Dict[str, Any]]:
+    daily = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
+    if not daily or len(daily) < 15:
+        return None
+
+    d_cur = daily[-1]
+    d_prev = daily[-2]
+
+    # Filter 5 & 6 first (fast short-circuit)
+    if d_cur["close"] < min_close or int(d_cur["volume"]) < min_volume:
+        return None
+
+    # Filter 1 & 2: Daily Low < 1 day ago Low AND Daily Close < 1 day ago Close
+    low_lt_prev = d_cur["low"] < d_prev["low"]
+    close_lt_prev = d_cur["close"] < d_prev["close"]
+    if not (low_lt_prev and close_lt_prev):
+        return None
+
+    # Filter 3: Daily EMA(close, 4) < Daily EMA(close, 7)
+    d_closes = [float(b["close"]) for b in daily]
+    d_ema4_series = compute_ema_series(d_closes, 4)
+    d_ema7_series = compute_ema_series(d_closes, 7)
+    d_ema4 = d_ema4_series[-1]
+    d_ema7 = d_ema7_series[-1]
+    if d_ema4 is None or d_ema7 is None or d_ema4 >= d_ema7:
+        return None
+
+    # Filter 4: Weekly EMA(close, 4) < Weekly EMA(close, 7)
+    weekly_raw = fetch_yahoo_bars(symbol, "1wk", "2y", use_cache=use_cache)
+    if not weekly_raw or len(weekly_raw) < 10:
+        return None
+    weekly_by_date: Dict[str, Dict[str, Any]] = {}
+    for b in weekly_raw:
+        if b["close"] > 0 and b["high"] > 0:
+            weekly_by_date[b["date"]] = b
+    weekly = [weekly_by_date[k] for k in sorted(weekly_by_date.keys())]
+    if len(weekly) < 10:
+        return None
+    w_closes = [float(b["close"]) for b in weekly]
+    w_ema4 = compute_ema_series(w_closes, 4)[-1]
+    w_ema7 = compute_ema_series(w_closes, 7)[-1]
+    if w_ema4 is None or w_ema7 is None or w_ema4 >= w_ema7:
+        return None
+
+    # All 6 filters passed -> compute ATM PE setup using exact F&O Scanner Target & Stop Loss logic
+    try:
+        setup = evaluate_hourly_vwap_pivot(
+            symbol,
+            mode="bearish",
+            use_cache=use_cache,
+            target_strike_key="pe_atm",
+        )
+    except Exception:
+        return None
+
+    pe_atm = setup["optionCharts"]["pe_atm"]
+    bars_1h = setup.get("bars", [])
+    prev_spot_low = round(float(d_prev["low"]), 2)
+    break_bar = next((b for b in bars_1h if b["low"] < prev_spot_low), None)
+    spot_low_broken_at = break_bar["hhmm"] if break_bar else (bars_1h[-1]["hhmm"] if bars_1h else "Intraday")
+
+    bf_cross = _detect_bearish_1h_cross(
+        sym=symbol,
+        sess_date=str(setup.get("sessionDate") or d_cur["date"]),
+        bars_1h=bars_1h,
+        pe_atm=pe_atm,
+        fallback_low=d_cur["low"],
+        use_cache=use_cache,
+        live_poll=False,
+    )
+    first_1h_low = bf_cross["first1hLow"]
+    first_1h_low_broken = bf_cross["first1hLowBroken"]
+    first_1h_low_broken_at = bf_cross["first1hLowBrokenAt"]
+    opt_first_1h_high = bf_cross["optFirst1hHigh"]
+    opt_first_1h_high_broken = bf_cross["optFirst1hHighBroken"]
+    opt_first_1h_high_broken_at = bf_cross["optFirst1hHighBrokenAt"]
+    bf_entry_ready = bf_cross["entryReady"]
+    bf_entry_at = bf_cross["entryTriggeredAt"]
+    bf_entry_trigger = bf_cross["entryTrigger"]
+    live_spot = float(setup.get("spotClose") or d_cur["close"])
+    daily_low = (
+        min([float(d_cur["low"])] + [float(b["low"]) for b in bars_1h])
+        if bars_1h
+        else float(d_cur["low"])
+    )
+    prev_close_val = float(d_prev["close"])
+    change_pct = round(((live_spot - prev_close_val) / prev_close_val) * 100.0, 2) if prev_close_val else 0.0
+
+    hv_val = float(setup.get("hvPct", 28.0)) / 100.0
+    bf_plan = build_bearish_breakout_option_plan(
+        pe_atm=pe_atm,
+        first_1h_low=first_1h_low,
+        first_1h_low_broken=first_1h_low_broken,
+        first_1h_low_broken_at=first_1h_low_broken_at,
+        opt_first_1h_high=opt_first_1h_high,
+        opt_first_1h_high_broken=opt_first_1h_high_broken,
+        opt_first_1h_high_broken_at=opt_first_1h_high_broken_at,
+        hv=hv_val,
+    )
+
+    return {
+        "symbol": symbol,
+        "displaySymbol": display_name(symbol),
+        "sector": sector,
+        "sessionDate": setup.get("sessionDate"),
+        "lastPrice": round(live_spot, 2),
+        "prevClose": round(prev_close_val, 2),
+        "changePct": change_pct,
+        "dailyLow": round(daily_low, 2),
+        "prevDailyLow": prev_spot_low,
+        "spotLowBroken": True,
+        "spotLowBrokenAt": spot_low_broken_at,
+        "first1hLow": first_1h_low,
+        "first1hLowBroken": first_1h_low_broken,
+        "first1hLowBrokenAt": first_1h_low_broken_at,
+        "optFirst1hHigh": opt_first_1h_high,
+        "optFirst1hHighBroken": opt_first_1h_high_broken,
+        "optFirst1hHighBrokenAt": opt_first_1h_high_broken_at,
+        "entryReady": bf_entry_ready,
+        "entryTrigger": bf_entry_trigger,
+        "entryTriggeredAt": bf_entry_at,
+        "spotCloseBelowPrevLow": round(live_spot, 2) < prev_spot_low,
+        "spotVwap": setup.get("currentVwap"),
+        "vwapAngleDeg": float(setup["vwapAngle"]["currentDeg"]),
+        "volume": int(d_cur["volume"]),
+        "dailyEma4": round(float(d_ema4), 2),
+        "dailyEma7": round(float(d_ema7), 2),
+        "weeklyEma4": round(float(w_ema4), 2),
+        "weeklyEma7": round(float(w_ema7), 2),
+        "lastBarTime": setup.get("lastTradingBarTime") or (bars_1h[-1]["time"] if bars_1h else d_cur["date"]),
+        "spotStopLoss": setup["spotStopLoss"],
+        "atmPe": {
+            "contract": pe_atm["contract"],
+            "strike": pe_atm["strike"],
+            "lotSize": pe_atm["lotSize"],
+            "expiryDate": pe_atm.get("expiryDate"),
+            "expiryLabel": pe_atm.get("expiryLabel"),
+            "dteDays": pe_atm.get("dteDays"),
+            "rolledToNextExpiry": pe_atm.get("rolledToNextExpiry"),
+            "priceSource": pe_atm.get("priceSource"),
+            "impliedVolPct": pe_atm.get("impliedVolPct"),
+            "entryPremium": bf_plan["entryPremium"],
+            "entryRule": bf_plan["entryRule"],
+            "currentPremium": pe_atm["currentPremium"],
+            "firstCandleLowSl": bf_plan["firstCandleLowSl"],
+            "capitalPerLot": bf_plan["capitalPerLot"],
+            "stopLossValuePerLot": bf_plan["stopLossValuePerLot"],
+            "supportPivot": None,
+            "touchedOptionVwap": bool(pe_atm.get("touchedCurrentVwap") or pe_atm.get("touched1015Vwap")),
+            "target1Label": bf_plan["target1Label"],
+            "target1Price": bf_plan["target1Price"],
+            "target1ProfitPerLot": bf_plan["target1ProfitPerLot"],
+            "target3Label": bf_plan["target3Label"],
+            "target3Price": bf_plan["target3Price"],
+            "target3ProfitPerLot": bf_plan["target3ProfitPerLot"],
+            "activeTsl": bf_plan["activeTsl"],
+            "targets": bf_plan["targets"],
+            "pivotsBasis": "1st 1H Breakout Plan",
+        },
+    }
+
+
+def run_bearish_futures_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    start = time.time()
+    cfg = config or {}
+    universe_id = str(cfg.get("universe", "all_futures"))
+    custom_symbols = cfg.get("customSymbols") or []
+    try:
+        min_close = max(1.0, float(cfg.get("minClose", 100.0)))
+    except (TypeError, ValueError):
+        min_close = 100.0
+    try:
+        min_volume = max(0, int(cfg.get("minVolume", 500000)))
+    except (TypeError, ValueError):
+        min_volume = 500000
+    use_cache = not bool(cfg.get("forceRefresh", False))
+
+    universe_label, targets = build_bearish_futures_universe(
+        universe_id, custom_symbols, use_cache=use_cache
+    )
+    market_info = get_market_status(use_cache=use_cache)
+    sector_summary = fetch_sector_rankings("latest", use_cache=use_cache)
+    results: List[Dict[str, Any]] = []
+
+    max_workers = min(8, max(2, len(targets)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = [
+            pool.submit(
+                evaluate_bearish_futures_stock,
+                sym,
+                sec,
+                min_close,
+                min_volume,
+                use_cache,
+            )
+            for sym, sec in targets
+        ]
+        for fut in concurrent.futures.as_completed(futs):
+            try:
+                res = fut.result()
+                if res is not None:
+                    res["sectorConfirmation"] = compute_sector_confirmation(
+                        res["symbol"], res["sector"], "bearish", sector_summary
+                    )
+                    results.append(res)
+            except Exception:
+                pass
+
+    results.sort(
+        key=lambda r: (
+            -int(r["entryReady"]),
+            str(r.get("entryTriggeredAt") or "99:99"),
+            -int(r["sectorConfirmation"]["confirmed"]),
+            r["changePct"],
+            -r["volume"],
+            r["displaySymbol"],
+        )
+    )
+
+    return {
+        "scannedAt": datetime.now(timezone.utc).isoformat(),
+        "universeId": universe_id,
+        "universeLabel": universe_label,
+        "universeCount": len(targets),
+        "minClose": min_close,
+        "minVolume": min_volume,
+        "marketStatus": market_info["marketStatus"],
+        "lastTradingDate": market_info["lastTradingDate"],
+        "lastTradingBarTime": market_info["lastTradingBarTime"],
+        "matchedCount": len(results),
+        "alertCount": sum(1 for r in results if r["entryReady"]),
+        "durationMs": int((time.time() - start) * 1000),
+        "sectorSummary": sector_summary,
+        "results": results,
+    }
+
+
+def run_journal_live_prices(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    start = time.time()
+    cfg = config or {}
+    raw_items = cfg.get("items") or []
+    use_cache = not bool(cfg.get("forceRefresh", False))
+    prices: Dict[str, Dict[str, Any]] = {}
+
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        item_id = str(item.get("id") or "").strip()
+        sym = normalize_symbol(str(item.get("symbol") or ""))
+        if not item_id or not sym:
+            continue
+        grouped.setdefault(sym, []).append(item)
+
+    def _resolve_symbol_items(sym: str, sym_items: List[Dict[str, Any]]) -> List[Tuple[str, Dict[str, Any]]]:
+        resolved: List[Tuple[str, Dict[str, Any]]] = []
+        chain = fetch_groww_option_chain(sym, use_cache=use_cache, ttl_seconds=20)
+        spot_quote = fetch_groww_spot_quote(sym, use_cache=use_cache, ttl_seconds=18)
+        daily_bars: Optional[List[Dict[str, Any]]] = None
+        spot_val = float(spot_quote["ltp"]) if spot_quote and spot_quote.get("ltp") else None
+        if spot_val is None:
+            daily_bars = fetch_yahoo_bars(sym, "1d", "1mo", use_cache=True)
+            if daily_bars:
+                spot_val = float(daily_bars[-1]["close"])
+
+        contracts = (chain or {}).get("contracts") or {}
+        expiry_date = (chain or {}).get("expiryDate")
+        hv = compute_realized_hv(daily_bars) if daily_bars else 0.28
+        today_str = datetime.now(IST_TZ).strftime("%Y-%m-%d")
+        exp_info = resolve_active_nse_expiry(sym, today_str)
+        dte_days = max(0.35, float(exp_info.get("dteDays") or 7.0))
+
+        for item in sym_items:
+            item_id = str(item["id"])
+            raw_contract = str(item.get("optionContract") or "").replace(",", "").upper()
+            opt_type = str(item.get("optionType") or "").upper()
+            if opt_type not in ("CE", "PE"):
+                opt_type = "PE" if "PE" in raw_contract else "CE"
+
+            nums = re.findall(r"\d+(?:\.\d+)?", raw_contract)
+            strike_num: Optional[float] = float(nums[-1]) if nums else None
+            ltp: Optional[float] = None
+            price_source = "Live Option"
+
+            if strike_num is not None and contracts:
+                c_key = f"{_fmt_strike(strike_num)}|{opt_type}"
+                hit = contracts.get(c_key)
+                if not hit:
+                    # Try closest numeric strike match in case of decimal formatting differences
+                    for ck, cdata in contracts.items():
+                        if cdata.get("optType") == opt_type and abs(float(cdata.get("strike") or 0) - strike_num) < 0.05:
+                            hit = cdata
+                            break
+                if hit and float(hit.get("ltp") or 0) > 0:
+                    ltp = round(float(hit["ltp"]), 2)
+                    price_source = "NSE Live Option"
+
+            if ltp is None and strike_num is not None and spot_val is not None and spot_val > 0:
+                if daily_bars is None:
+                    daily_bars = fetch_yahoo_bars(sym, "1d", "1mo", use_cache=True)
+                    if daily_bars:
+                        hv = compute_realized_hv(daily_bars)
+                bsm_px, _ = bsm_option_price(spot_val, strike_num, opt_type, hv, dte_days / 365.0)
+                if bsm_px > 0:
+                    ltp = round(float(bsm_px), 2)
+                    price_source = "Spot BSM Estimate"
+
+            if ltp is not None:
+                resolved.append(
+                    (
+                        item_id,
+                        {
+                            "ltp": ltp,
+                            "spotLtp": round(float(spot_val), 2) if spot_val else None,
+                            "priceSource": price_source,
+                            "expiryDate": expiry_date or exp_info.get("expiryDate"),
+                        },
+                    )
+                )
+        return resolved
+
+    if grouped:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(grouped))) as pool:
+            futs = [pool.submit(_resolve_symbol_items, sym, items) for sym, items in grouped.items()]
+            for fut in concurrent.futures.as_completed(futs):
+                try:
+                    for item_id, pdata in fut.result():
+                        prices[item_id] = pdata
+                except Exception:
+                    pass
+
+    return {
+        "refreshedAt": datetime.now(IST_TZ).strftime("%H:%M:%S IST"),
+        "refreshedIso": datetime.now(timezone.utc).isoformat(),
+        "durationMs": int((time.time() - start) * 1000),
+        "prices": prices,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run NSE Futures 1-hour multi-timeframe scanner.")
+    parser.add_argument("--config", type=str, help="JSON config string", default=None)
+    parser.add_argument("--stdin", action="store_true", help="Read JSON config from stdin")
+    parser.add_argument("--intraday", type=str, help="Fetch 1H VWAP & Pivot setup for symbol", default=None)
+    parser.add_argument("--backtest", action="store_true", help="Run 60-day 1H historical backtest")
+    parser.add_argument("--entry-alerts", action="store_true", help="Evaluate entry alerts for matched symbols")
+    parser.add_argument("--journal-prices", action="store_true", help="Fetch live option LTPs for open journal entries")
+    parser.add_argument("--swing", action="store_true", help="Run All-NSE Non-F&O ATH/52W High + Keltner(50,5) swing scanner")
+    parser.add_argument("--bearish-futures", action="store_true", help="Run Bearish Futures EMA(4)<EMA(7) + Spot Low Breakdown ATM PE scanner")
+    parser.add_argument("--mode", type=str, help="bullish or bearish", default="bullish")
+    parser.add_argument("--signal-slot", type=str, help="F&O Scanner candle slot (e.g. 09:15, 10:15)", default="09:15")
+    parser.add_argument("--force", action="store_true", help="Bypass cache")
+    parser.add_argument("--live-poll", action="store_true", help="Use short intraday TTL while keeping daily cache")
+    args = parser.parse_args()
+
+    if args.intraday:
+        output = evaluate_hourly_vwap_pivot(
+            args.intraday,
+            mode=args.mode,
+            use_cache=not args.force,
+            live_poll=bool(args.live_poll),
+            signal_slot=args.signal_slot,
+        )
+        sys.stdout.write(json.dumps(output))
+        sys.stdout.flush()
+        return
+
+    cfg: Dict[str, Any] = {}
+    if args.stdin:
+        raw = sys.stdin.read().strip()
+        if raw:
+            cfg = json.loads(raw)
+    elif args.config:
+        cfg = json.loads(args.config)
+
+    if args.swing:
+        output = run_swing_scan(cfg)
+    elif args.bearish_futures:
+        output = run_bearish_futures_scan(cfg)
+    elif args.entry_alerts:
+        output = run_entry_alerts(cfg)
+    elif args.journal_prices:
+        output = run_journal_live_prices(cfg)
+    elif args.backtest:
+        output = run_backtest(cfg)
+    else:
+        output = run_scan(cfg)
+    sys.stdout.write(json.dumps(output))
+    sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,526 @@
+import { useEffect, useState } from 'react';
+import { Download, Play } from 'lucide-react';
+import type {
+  BacktestResponse,
+  BacktestStrategy,
+  ScanMode,
+  UniverseId,
+} from '../types/scanner';
+
+interface BacktestViewProps {
+  initialStrategy?: BacktestStrategy;
+  strategySyncTick?: number;
+}
+
+export function BacktestView({
+  initialStrategy = 'fno_scanner',
+  strategySyncTick = 0,
+}: BacktestViewProps) {
+  const [strategy, setStrategy] = useState<BacktestStrategy>(initialStrategy);
+  const [mode, setMode] = useState<ScanMode>(
+    initialStrategy === 'bearish_futures' ? 'bearish' : 'bullish'
+  );
+  const [universe, setUniverse] = useState<UniverseId>('nifty50_fno');
+  const [customInput, setCustomInput] = useState<string>(
+    'RELIANCE, SBIN, HDFCBANK, TATASTEEL, AXISBANK, ICICIBANK'
+  );
+  const [requireVwapAngle, setRequireVwapAngle] = useState<boolean>(true);
+  const [requireVwapTouch, setRequireVwapTouch] = useState<boolean>(true);
+  const [minClose, setMinClose] = useState<number>(100);
+  const [minVolume, setMinVolume] = useState<number>(500000);
+  const [requireVwapSl, setRequireVwapSl] = useState<boolean>(true);
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<BacktestResponse | null>(null);
+
+  useEffect(() => {
+    if (strategySyncTick > 0) {
+      setStrategy(initialStrategy);
+      if (initialStrategy === 'bearish_futures') {
+        setMode('bearish');
+      }
+      setData(null);
+      setError(null);
+    }
+  }, [initialStrategy, strategySyncTick]);
+
+  const runBacktest = async () => {
+    setLoading(true);
+    setError(null);
+    const customSymbols = customInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    try {
+      const res = await fetch('/api/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          strategy,
+          mode: strategy === 'bearish_futures' ? 'bearish' : mode,
+          universe,
+          customSymbols: universe === 'custom' ? customSymbols : [],
+          requireVwapAngle,
+          requireVwapTouch,
+          minClose,
+          minVolume,
+          requireVwapSl,
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload.error || 'Backtest failed');
+      }
+      setData(payload as BacktestResponse);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to execute historical backtest');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const exportCsv = () => {
+    if (!data || data.trades.length === 0) return;
+    const headers = [
+      'Date',
+      'Symbol',
+      'Mode',
+      'Entry Time',
+      'Entry Price',
+      'VWAP',
+      'VWAP Angle (deg)',
+      'Nearest Pivot',
+      'Target Price',
+      'Exit Time',
+      'Exit Price',
+      'Return %',
+      'Exit Reason',
+    ];
+    const rows = data.trades.map((t) => [
+      t.date,
+      t.symbol,
+      t.mode.toUpperCase(),
+      t.entryTime,
+      t.entryPrice.toFixed(2),
+      t.vwapAtEntry.toFixed(2),
+      t.vwapAngleDeg.toFixed(1),
+      t.pivotRef,
+      t.targetPrice.toFixed(2),
+      t.exitTime,
+      t.exitPrice.toFixed(2),
+      t.pnlPct.toFixed(2),
+      t.exitReason,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nse_1h_backtest_${data.mode}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
+        <aside className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
+            <h2 className="text-sm font-semibold text-slate-900">60-Day 1H Backtest</h2>
+          </div>
+          <div className="p-5 space-y-5">
+          <div>
+            <div className="text-xs font-medium text-slate-700 mb-1.5">Scanner Strategy</div>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
+              <button
+                type="button"
+                onClick={() => {
+                  setStrategy('fno_scanner');
+                  setData(null);
+                }}
+                className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
+                  strategy === 'fno_scanner'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                F&amp;O 1H Scanner
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStrategy('bearish_futures');
+                  setMode('bearish');
+                  setData(null);
+                }}
+                className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
+                  strategy === 'bearish_futures'
+                    ? 'bg-white text-red-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Bearish Futures
+              </button>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {strategy === 'bearish_futures'
+              ? 'Tests Daily/Weekly EMA(4) < EMA(7), prior Day Low & Close breakdown, and post-10:15 Spot 1st 1H Low cross against Fib Support targets & 09:15 High / VWAP SL.'
+              : 'Tests all 14 Daily + 1H rules with post-10:15 1H VWAP touch, 45° VWAP slope angle, and Fibonacci Pivot targets vs 1H Spot SL.'}
+          </p>
+
+          {strategy === 'fno_scanner' && (
+            <div>
+              <div className="text-xs font-medium text-slate-700 mb-1.5">Strategy Direction</div>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setMode('bullish')}
+                  className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
+                    mode === 'bullish' ? 'bg-white text-green-700 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Bullish
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('bearish')}
+                  className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
+                    mode === 'bearish' ? 'bg-white text-red-700 shadow-xs' : 'text-slate-600'
+                  }`}
+                >
+                  Bearish
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="bt-universe"
+              className="block text-xs font-medium text-slate-700 mb-1.5"
+            >
+              Futures Basket
+            </label>
+            <select
+              id="bt-universe"
+              value={universe}
+              onChange={(e) => setUniverse(e.target.value as UniverseId)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            >
+              <option value="nifty50_fno">Nifty 50 &amp; Index Futures (Fastest)</option>
+              <option value="bank_fin_fno">Banking &amp; Fin F&amp;O</option>
+              <option value="custom">Custom Watchlist</option>
+              <option value="all_nse_fno">Full NSE Futures (180+)</option>
+            </select>
+          </div>
+
+          {universe === 'custom' && (
+            <div>
+              <label
+                htmlFor="bt-custom"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                NSE Symbols
+              </label>
+              <textarea
+                id="bt-custom"
+                rows={3}
+                value={customInput}
+                onChange={(e) => setCustomInput(e.target.value)}
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900"
+              />
+            </div>
+          )}
+
+          {strategy === 'bearish_futures' ? (
+            <div className="border-t border-slate-200 pt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="bt-min-close"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Min Close (₹)
+                  </label>
+                  <input
+                    id="bt-min-close"
+                    type="number"
+                    min={1}
+                    step={10}
+                    value={minClose}
+                    onChange={(e) => setMinClose(Math.max(1, Number(e.target.value) || 100))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="bt-min-vol"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Min Daily Vol
+                  </label>
+                  <input
+                    id="bt-min-vol"
+                    type="number"
+                    min={0}
+                    step={50000}
+                    value={minVolume}
+                    onChange={(e) => setMinVolume(Math.max(0, Number(e.target.value) || 500000))}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireVwapSl}
+                  onChange={(e) => setRequireVwapSl(e.target.checked)}
+                  className="rounded border-slate-300 text-red-600 focus:ring-red-600"
+                />
+                Exit if 1H Close &gt; Spot VWAP (plus 09:15 High SL)
+              </label>
+
+              <button
+                type="button"
+                onClick={() => void runBacktest()}
+                disabled={loading}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-sm font-medium bg-red-700 text-white rounded-md hover:bg-red-800 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {loading ? 'Backtesting Bearish Futures...' : 'Run Bearish Futures Backtest'}
+              </button>
+            </div>
+          ) : (
+            <div className="border-t border-slate-200 pt-4 space-y-2.5">
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireVwapAngle}
+                  onChange={(e) => setRequireVwapAngle(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                Require 45° VWAP Angle ({mode === 'bullish' ? '>= +45°' : '<= -45°'})
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireVwapTouch}
+                  onChange={(e) => setRequireVwapTouch(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                Require 1H Candle VWAP Touch
+              </label>
+
+              <button
+                type="button"
+                onClick={() => void runBacktest()}
+                disabled={loading}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {loading ? 'Running 60D Backtest...' : 'Run 60-Day Backtest'}
+              </button>
+            </div>
+          )}
+          </div>
+        </aside>
+
+        <section className="space-y-5 min-w-0">
+          {error && (
+            <div className="border border-red-200 bg-red-50 text-red-800 rounded-lg px-4 py-3 text-sm shadow-sm">
+              {error}
+            </div>
+          )}
+
+          {!data && !loading && (
+            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-bold text-slate-900 tracking-tight">
+                  {strategy === 'bearish_futures'
+                    ? 'Bearish Futures 60-Day Strategy Backtester'
+                    : 'Historical 1-Hour Spot Strategy Backtester'}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void runBacktest()}
+                  className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] text-xs font-medium text-white rounded-md cursor-pointer ${
+                    strategy === 'bearish_futures'
+                      ? 'bg-red-700 hover:bg-red-800'
+                      : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  {strategy === 'bearish_futures' ? 'Run Bearish Futures Backtest' : 'Run 60-Day Backtest'}
+                </button>
+              </div>
+              <div className="p-6 space-y-3">
+              <p className="text-sm text-slate-600 max-w-2xl leading-relaxed">
+                {strategy === 'bearish_futures'
+                  ? 'Simulates the Bearish Futures strategy over the last 60 calendar days of 1-hour NSE bars: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, and intraday entry when Spot crosses below the 1st 1-hour (09:15) low from 10:15 onward.'
+                  : 'Simulates the past 60 calendar days of 1-hour NSE bars (Yahoo Finance 1H limit) across your selected basket. On each session from 10:15 AM onward, it checks all 14 screener conditions, VWAP touch, and the 45° VWAP angle before logging target/SL outcomes on the Spot chart.'}
+              </p>
+              <p className="text-xs text-slate-500">
+                Note: Results measure underlying Spot equity return percentages. Historical NSE Option strike tick premiums require a broker historical options feed (such as Fyers API when connected).
+              </p>
+              </div>
+            </div>
+          )}
+
+          {loading && (
+            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-8 text-sm text-slate-600">
+              {strategy === 'bearish_futures'
+                ? 'Evaluating 60 days of Weekly/Daily EMA(4)<EMA(7), prior Day Low breaks, and post-09:15 1H Low crosses...'
+                : 'Evaluating 60 days of 1-hour bars, VWAP slope angles, and Fibonacci Pivot exits...'}
+            </div>
+          )}
+
+          {data && !loading && (
+            <>
+              <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                <div className="p-4">
+                  <div className="text-xs text-slate-500">Total Trades (60D)</div>
+                  <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                    {data.totalTrades}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    {data.wins} Wins · {data.losses} Losses
+                  </div>
+                </div>
+
+                <div className="p-4">
+                  <div className="text-xs text-slate-500">Win Rate</div>
+                  <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                    {data.winRatePct.toFixed(1)}%
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    Avg Win {data.avgWinPct >= 0 ? '+' : ''}
+                    {data.avgWinPct.toFixed(2)}% / Loss {data.avgLossPct.toFixed(2)}%
+                  </div>
+                </div>
+
+                <div className="p-4">
+                  <div className="text-xs text-slate-500">Cumulative Spot Return</div>
+                  <div
+                    className={`text-2xl font-semibold font-mono tabular-nums mt-1 ${
+                      data.totalReturnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                    }`}
+                  >
+                    {data.totalReturnPct >= 0 ? '+' : ''}
+                    {data.totalReturnPct.toFixed(2)}%
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    {data.universeLabel}
+                  </div>
+                </div>
+
+                <div className="p-4">
+                  <div className="text-xs text-slate-500">Profit Factor / Max DD</div>
+                  <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                    {data.profitFactor.toFixed(2)}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                    Max Drawdown: -{data.maxDrawdownPct.toFixed(2)}%
+                  </div>
+                </div>
+              </div>
+
+              <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-600">
+                    {data.windowNote} · Completed in {(data.durationMs / 1000).toFixed(2)}s
+                  </div>
+                  <button
+                    type="button"
+                    onClick={exportCsv}
+                    disabled={data.trades.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                </div>
+
+                {data.trades.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">
+                    No trades matched all 14 rules + entry conditions over the last 60 days. Try disabling VWAP touch or switching baskets.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
+                          <th className="py-2.5 px-3">Date</th>
+                          <th className="py-2.5 px-3">Stock</th>
+                          <th className="py-2.5 px-3">Entry Time</th>
+                          <th className="py-2.5 px-3 text-right">Entry (₹)</th>
+                          <th className="py-2.5 px-3 text-right">VWAP (₹)</th>
+                          <th className="py-2.5 px-3 text-right">Angle</th>
+                          <th className="py-2.5 px-3">
+                            {data.strategy === 'bearish_futures' ? '1H Low & Target' : 'Pivot / Target'}
+                          </th>
+                          <th className="py-2.5 px-3">Exit</th>
+                          <th className="py-2.5 px-3 text-right">Spot %</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {data.trades.map((t, idx) => (
+                          <tr key={`${t.date}-${t.symbol}-${idx}`} className="hover:bg-slate-50">
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                              {t.date}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900">
+                              {t.symbol}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                              {t.entryTime}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              {t.entryPrice.toFixed(2)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-700">
+                              {t.vwapAtEntry.toFixed(2)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-800">
+                              {t.vwapAngleDeg >= 0 ? '+' : ''}
+                              {t.vwapAngleDeg.toFixed(1)}°
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
+                              <div>{t.pivotRef}</div>
+                              <div className="text-[11px] text-slate-400">
+                                Tgt ₹{t.targetPrice.toFixed(1)}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700">
+                              <div>{t.exitReason}</div>
+                              <div className="text-[11px] font-mono text-slate-400">
+                                {t.exitTime} @ ₹{t.exitPrice.toFixed(2)}
+                              </div>
+                            </td>
+                            <td
+                              className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                                t.pnlPct >= 0 ? 'text-green-700' : 'text-red-700'
+                              }`}
+                            >
+                              {t.pnlPct >= 0 ? '+' : ''}
+                              {t.pnlPct.toFixed(2)}%
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
