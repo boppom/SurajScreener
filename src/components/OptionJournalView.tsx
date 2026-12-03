@@ -18,6 +18,28 @@ interface LiveOptionQuote {
 }
 
 const FIVE_MIN_SECONDS = 300;
+const JOURNAL_BACKUP_KEY = 'nse_option_journal_backup_v1';
+
+function readJournalBackup(): JournalEntry[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(JOURNAL_BACKUP_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as JournalEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeJournalBackup(entries: JournalEntry[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(JOURNAL_BACKUP_KEY, JSON.stringify(entries));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const EXIT_REASON_OPTIONS = [
   'Target Hit (Fib Pivot)',
@@ -120,7 +142,26 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
-        const list: JournalEntry[] = data.entries || [];
+        const serverList: JournalEntry[] = Array.isArray(data.entries) ? data.entries : [];
+        let list = serverList;
+        if (data?.ephemeral) {
+          const backup = readJournalBackup();
+          if (serverList.length === 0 && backup.length > 0) {
+            list = backup;
+          } else {
+            const byId = new Map<string, JournalEntry>();
+            for (const item of serverList) byId.set(item.id, item);
+            for (const item of backup) {
+              if (!byId.has(item.id)) byId.set(item.id, item);
+            }
+            list = Array.from(byId.values()).sort((a, b) =>
+              String(b.createdAt).localeCompare(String(a.createdAt))
+            );
+            writeJournalBackup(list);
+          }
+        } else {
+          writeJournalBackup(list);
+        }
         setEntries(list);
         setLoading(false);
         if (list.some((e) => e.status === 'OPEN')) {
@@ -128,7 +169,13 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
         }
       })
       .catch(() => {
-        if (active) setLoading(false);
+        if (!active) return;
+        const backup = readJournalBackup();
+        setEntries(backup);
+        setLoading(false);
+        if (backup.some((e) => e.status === 'OPEN')) {
+          void fetchLiveOpenPnl(backup, false);
+        }
       });
     return () => {
       active = false;
@@ -211,8 +258,13 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not save trade');
-      const nextEntries: JournalEntry[] = data.entries || [];
+      let nextEntries: JournalEntry[] = data.entries || [];
+      if (data?.ephemeral && data?.entry) {
+        const prevBackup = readJournalBackup().filter((t) => t.id !== data.entry.id);
+        nextEntries = [data.entry as JournalEntry, ...prevBackup];
+      }
       setEntries(nextEntries);
+      writeJournalBackup(nextEntries);
       if (nextEntries.some((t) => t.status === 'OPEN')) {
         void fetchLiveOpenPnl(nextEntries, false);
       }
@@ -231,19 +283,38 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
 
   const handleCloseTrade = async (id: string) => {
     if (!closingPrice) return;
+    const closedNum = Number(closingPrice);
     try {
       const res = await fetch(`/api/journal/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          optionExit: Number(closingPrice),
+          optionExit: closedNum,
           status: 'CLOSED',
           exitReason: closingReason,
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        setEntries(data.entries || []);
+        const nextList: JournalEntry[] = data.ephemeral
+          ? entries.map((item) =>
+              item.id === id
+                ? { ...item, optionExit: closedNum, status: 'CLOSED', exitReason: closingReason }
+                : item
+            )
+          : data.entries || [];
+        setEntries(nextList);
+        writeJournalBackup(nextList);
+        setClosingId(null);
+        setClosingPrice('');
+      } else if (res.status === 404 && data?.ephemeral) {
+        const nextList = entries.map((item) =>
+          item.id === id
+            ? { ...item, optionExit: closedNum, status: 'CLOSED' as const, exitReason: closingReason }
+            : item
+        );
+        setEntries(nextList);
+        writeJournalBackup(nextList);
         setClosingId(null);
         setClosingPrice('');
       }
@@ -257,7 +328,11 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
       const res = await fetch(`/api/journal/${id}`, { method: 'DELETE' });
       const data = await res.json();
       if (res.ok) {
-        setEntries(data.entries || []);
+        const nextList: JournalEntry[] = data.ephemeral
+          ? entries.filter((item) => item.id !== id)
+          : data.entries || [];
+        setEntries(nextList);
+        writeJournalBackup(nextList);
       }
     } catch {
       // ignore
@@ -644,12 +719,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Trade note (e.g. 10:15 candle touched VWAP near Fib PP, entered CE)"
-            className="flex-1 min-w-[240px] px-3 py-2 text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[240px] px-3 py-2 min-h-[40px] text-sm sm:text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] w-full sm:w-auto text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             {saving ? 'Saving...' : 'Add Option Trade'}
@@ -659,8 +734,8 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
       </form>
 
       <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+        <div className="px-3.5 sm:px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md overflow-x-auto max-w-full">
             {(
               [
                 ['all', 'All Trades'],
@@ -674,7 +749,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                 key={key}
                 type="button"
                 onClick={() => setFilter(key)}
-                className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 min-h-[38px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === key
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -685,7 +760,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <span className="text-xs font-medium text-slate-600 font-mono tabular-nums">
               P&amp;L will refresh every 5 min
               {hasOpenTrades ? ` (${formatCountdown(nextRefreshSec)})` : ''}
@@ -695,7 +770,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                 type="button"
                 onClick={() => void fetchLiveOpenPnl(undefined, true)}
                 disabled={refreshingPnl}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshingPnl ? 'animate-spin' : ''}`} />
                 {refreshingPnl ? 'Refreshing...' : 'Refresh P&L'}
@@ -705,7 +780,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               type="button"
               onClick={handleExportCsv}
               disabled={filteredEntries.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export Journal CSV

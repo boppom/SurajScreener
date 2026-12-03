@@ -180,7 +180,6 @@ NSE_FUTURES_UNIVERSE: List[Tuple[str, str]] = [
     ("LTTS.NS", "ER&D"),
     ("TATAELXSI.NS", "ER&D"),
     ("KPITTECH.NS", "Auto Tech"),
-    ("CYIENT.NS", "ER&D"),
     ("TATACOMM.NS", "Telecom"),
     ("COROMANDEL.NS", "Fertilizers"),
     ("CHAMBLFERT.NS", "Fertilizers"),
@@ -379,17 +378,41 @@ def build_universe(universe_id: str, custom_symbols: Optional[List[str]] = None)
                 cleaned.append((sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Custom")))
         return ("Custom Watchlist", cleaned)
 
+    live_lots = fetch_live_nse_fno_lot_map(use_cache=True)
+    active_fno = set(live_lots.keys()) if len(live_lots) > 50 else None
+
     if universe_id == "bank_fin_fno":
         subset = [
             item
             for item in NSE_FUTURES_UNIVERSE
-            if item[1] in ("Banking", "NBFC", "Financials", "Insurance", "Housing Finance", "Power Finance", "Cards", "Exchange", "Depository", "Broking", "Financial Tech")
-            or item[0] == "^NSEBANK"
+            if (
+                item[1] in ("Banking", "NBFC", "Financials", "Insurance", "Housing Finance", "Power Finance", "Cards", "Exchange", "Depository", "Broking", "Financial Tech")
+                or item[0] == "^NSEBANK"
+            )
+            and (active_fno is None or item[0] in active_fno or item[0] == "^NSEBANK")
         ]
         return ("Banking & Financials F&O", subset)
 
     if universe_id == "nifty50_fno":
-        return ("Nifty 50 & Index Futures", NSE_FUTURES_UNIVERSE[:52])
+        subset = [
+            item
+            for item in NSE_FUTURES_UNIVERSE[:52]
+            if active_fno is None or item[0] in active_fno or item[0].startswith("^")
+        ]
+        return ("Nifty 50 & Index Futures", subset)
+
+    if active_fno:
+        base_items: List[Tuple[str, str]] = []
+        seen_syms = set()
+        for sym, sec in NSE_FUTURES_UNIVERSE:
+            if sym.startswith("^") or sym in active_fno:
+                base_items.append((sym, sec))
+                seen_syms.add(sym)
+        for sym in sorted(active_fno):
+            if sym not in seen_syms and not sym.startswith("^"):
+                base_items.append((sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Futures")))
+                seen_syms.add(sym)
+        return ("NSE Futures Segment", base_items)
 
     return ("NSE Futures Segment", NSE_FUTURES_UNIVERSE)
 
@@ -1316,7 +1339,59 @@ NSE_LOT_SIZES: Dict[str, int] = {
 }
 
 
+def fetch_live_nse_fno_lot_map(use_cache: bool = True) -> Dict[str, int]:
+    """
+    Fetch active NSE F&O symbols and official contract lot sizes from NSE fo_mktlots.csv.
+    Automatically excludes equities removed from F&O (e.g. CYIENT) and includes newly added ones.
+    """
+    cache_key = "live_nse_fno_lots_v1"
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=21600)
+        if cached and isinstance(cached, dict) and len(cached) > 50:
+            return {str(k): int(v) for k, v in cached.items() if int(v) > 0}
+
+    lot_map: Dict[str, int] = {}
+    try:
+        req = urllib.request.Request(
+            "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv",
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept": "text/csv,*/*",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            txt = resp.read().decode("utf-8", "ignore")
+        for line in txt.splitlines()[1:]:
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 3 and parts[1]:
+                raw_sym = parts[1].upper()
+                if raw_sym in ("SYMBOL", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50"):
+                    continue
+                lot_val = 0
+                for col in parts[2:]:
+                    if col.isdigit() and int(col) > 0:
+                        lot_val = int(col)
+                        break
+                if raw_sym == "NIFTY":
+                    norm_sym = "^NSEI"
+                elif raw_sym == "BANKNIFTY":
+                    norm_sym = "^NSEBANK"
+                else:
+                    norm_sym = f"{raw_sym}.NS"
+                if lot_val > 0:
+                    lot_map[norm_sym] = lot_val
+        if len(lot_map) > 50:
+            _write_cache(cache_key, lot_map)
+            return lot_map
+    except Exception:
+        pass
+    return lot_map
+
+
 def get_nse_lot_size(symbol: str, spot_price: float) -> int:
+    live_lots = fetch_live_nse_fno_lot_map(use_cache=True)
+    if symbol in live_lots and live_lots[symbol] > 0:
+        return live_lots[symbol]
     if symbol in NSE_LOT_SIZES:
         return NSE_LOT_SIZES[symbol]
     # Standard SEBI F&O contract notional (~INR 6.5L) fallback rounded to multiple of 25
@@ -1371,13 +1446,31 @@ def compute_option_entry_plan(
     atm_ref = spot_close if spot_close > 0 else entry_spot
     vwap_raw = round(entry_spot / step) * step
     chain_strikes = (groww_chain or {}).get("strikes") or []
+    contracts_map = (groww_chain or {}).get("contracts") or {}
 
     if chain_strikes:
-        atm_strike = _fmt_strike(min(chain_strikes, key=lambda s: abs(s - atm_ref)))
-        ce_cands = [s for s in chain_strikes if s > vwap_raw]
-        pe_cands = [s for s in chain_strikes if s < vwap_raw]
-        next_ce_strike = _fmt_strike(ce_cands[0]) if ce_cands else _fmt_strike(vwap_raw + step)
-        next_pe_strike = _fmt_strike(pe_cands[-1]) if pe_cands else _fmt_strike(vwap_raw - step)
+        if contracts_map:
+            ce_cands = [
+                s for s in chain_strikes
+                if s > vwap_raw and f"{_fmt_strike(s)}|CE" in contracts_map
+            ]
+            pe_cands = [
+                s for s in chain_strikes
+                if s < vwap_raw and f"{_fmt_strike(s)}|PE" in contracts_map
+            ]
+            ce_all = [s for s in chain_strikes if f"{_fmt_strike(s)}|CE" in contracts_map]
+            pe_all = [s for s in chain_strikes if f"{_fmt_strike(s)}|PE" in contracts_map]
+            both_all = [s for s in chain_strikes if f"{_fmt_strike(s)}|CE" in contracts_map or f"{_fmt_strike(s)}|PE" in contracts_map]
+            atm_pool = both_all or chain_strikes
+            atm_strike = _fmt_strike(min(atm_pool, key=lambda s: abs(s - atm_ref)))
+            next_ce_strike = _fmt_strike(ce_cands[0]) if ce_cands else (_fmt_strike(min(ce_all, key=lambda s: abs(s - (vwap_raw + step)))) if ce_all else _fmt_strike(vwap_raw + step))
+            next_pe_strike = _fmt_strike(pe_cands[-1]) if pe_cands else (_fmt_strike(min(pe_all, key=lambda s: abs(s - (vwap_raw - step)))) if pe_all else _fmt_strike(vwap_raw - step))
+        else:
+            atm_strike = _fmt_strike(min(chain_strikes, key=lambda s: abs(s - atm_ref)))
+            ce_cands = [s for s in chain_strikes if s > vwap_raw]
+            pe_cands = [s for s in chain_strikes if s < vwap_raw]
+            next_ce_strike = _fmt_strike(ce_cands[0]) if ce_cands else _fmt_strike(vwap_raw + step)
+            next_pe_strike = _fmt_strike(pe_cands[-1]) if pe_cands else _fmt_strike(vwap_raw - step)
     else:
         atm_raw = round(atm_ref / step) * step
         atm_strike = _fmt_strike(atm_raw)
@@ -1923,6 +2016,28 @@ def build_option_contract_chart(
             and last_bar["hhmm"] >= min_entry_hhmm
         )
     )
+    post_opt_bars = [b for b in opt_vwap_bars if b["hhmm"] >= min_entry_hhmm]
+    best_post_angle = round(
+        max((float(b.get("vwapAngleDeg") or 0.0) for b in (post_opt_bars or [last_bar])), default=float(last_bar.get("vwapAngleDeg") or 0.0)),
+        1,
+    )
+    opt_angle_45_passed = bool(
+        float(last_bar.get("vwapAngleDeg") or 0.0) >= 45.0
+        or float(ref_bar.get("vwapAngleDeg") or 0.0) >= 45.0
+        or best_post_angle >= 45.0
+    )
+    dist_from_vwap_pct = round(
+        ((float(last_bar["close"]) - float(last_bar["vwap"])) / max(0.1, float(last_bar["vwap"]))) * 100.0,
+        2,
+    )
+    on_vwap_now = bool(
+        _touches_level(last_bar, float(last_bar["vwap"]), 1.5)
+        or abs(dist_from_vwap_pct) <= 1.5
+        or (sup_px_val > 0 and _touches_level(last_bar, sup_px_val, 1.5))
+    )
+    sl_intact = bool(float(last_bar["close"]) > float(first_bar["low"]))
+    option_buy_ready = bool(opt_angle_45_passed and (touched_current or on_vwap_now) and sl_intact)
+
     contract_name = f"{strike} {opt_type}"
 
     capital_per_lot = round(entry_prem * lot_size, 2)
@@ -1934,6 +2049,7 @@ def build_option_contract_chart(
         "key": contract_key,
         "contract": contract_name,
         "contractId": live_contract.get("contractId") if live_contract else None,
+        "optionsAvailable": bool(live_contract is not None),
         "strike": strike,
         "optionType": opt_type,
         "strikeLabel": strike_label,
@@ -1974,6 +2090,13 @@ def build_option_contract_chart(
         "triggerSource": opt_trigger_source,
         "angle1015Deg": ref_bar["vwapAngleDeg"],
         "angleCurrentDeg": last_bar["vwapAngleDeg"],
+        "bestPostAngleDeg": best_post_angle,
+        "vwapAngle45Passed": opt_angle_45_passed,
+        "distanceFromVwapPct": dist_from_vwap_pct,
+        "onVwapNow": on_vwap_now,
+        "priceAboveVwap": bool(float(last_bar["close"]) >= float(last_bar["vwap"])),
+        "slIntact": sl_intact,
+        "optionBuyReady": option_buy_ready,
         "bars": opt_vwap_bars,
     }
 
@@ -2721,6 +2844,7 @@ def evaluate_hourly_vwap_pivot(
         "symbol": sym,
         "displaySymbol": display_name(sym),
         "sector": raw_sector,
+        "optionsAvailable": bool(groww_chain and groww_chain.get("contracts")),
         "mode": mode,
         "signalSlot": sig_slot_norm,
         "nextWaitSlot": next_wait_slot,
@@ -3398,6 +3522,8 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     signal_slot=task_signal_slot,
                     target_strike_key=strike_key if src in ("fno_scanner", "bearish_futures") else None,
                 )
+                if not setup.get("optionsAvailable", True):
+                    return None
                 oc = (setup.get("optionCharts") or {}).get(strike_key)
                 if not oc:
                     return None
@@ -3505,11 +3631,16 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     setup["vwapAngle"]["passedAt1015"]
                     or (ang_cur >= 45.0 if mode == "bullish" else ang_cur <= -45.0)
                 )
+                opt_ang_cur = float(oc.get("angleCurrentDeg") or 0.0)
+                opt_ang_1015 = float(oc.get("angle1015Deg") or 0.0)
+                opt_best_ang = float(oc.get("bestPostAngleDeg") or opt_ang_cur)
+                opt_ang_passed = bool(oc.get("vwapAngle45Passed"))
                 return {
                     "symbol": setup["symbol"],
                     "displaySymbol": setup["displaySymbol"],
                     "sector": setup.get("sector"),
                     "sectorConfirmation": setup.get("sectorConfirmation"),
+                    "optionsAvailable": bool(setup.get("optionsAvailable", True)),
                     "mode": mode,
                     "sourceScanner": src,
                     "sourceLabel": source_label,
@@ -3550,6 +3681,13 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     "touchedCurrentVwap": bool(oc.get("touchedCurrentVwap")),
                     "anglePassed": ang_passed,
                     "vwapAngleDeg": ang_cur,
+                    "optionAnglePassed": opt_ang_passed,
+                    "optionAngleDeg": opt_ang_cur,
+                    "optionAngle1015Deg": opt_ang_1015,
+                    "optionBestAngleDeg": opt_best_ang,
+                    "distanceFromVwapPct": float(oc.get("distanceFromVwapPct") or 0.0),
+                    "onVwapNow": bool(oc.get("onVwapNow")),
+                    "optionBuyReady": bool(oc.get("optionBuyReady")),
                     "entryPremium": round(opt_entry, 2),
                     "currentPremium": round(float(oc["currentPremium"]), 2),
                     "priceSource": oc.get("priceSource"),
@@ -3614,7 +3752,7 @@ EXTRA_FNO_SYMBOLS = {
     "MCX.NS", "CDSL.NS", "BSE.NS", "IIFL.NS", "PNBHOUSING.NS", "POONAWALLA.NS",
     "FORTIS.NS", "MAXHEALTH.NS", "BLUESTARCO.NS", "PGEL.NS", "ETERNAL.NS",
     "JIOFIN.NS", "LICI.NS", "ICICIGI.NS", "ICICIPRULI.NS", "PRESTIGE.NS", "LODHA.NS",
-    "KPITTECH.NS", "CYIENT.NS", "COFORGE.NS", "PERSISTENT.NS", "MPHASIS.NS",
+    "KPITTECH.NS", "COFORGE.NS", "PERSISTENT.NS", "MPHASIS.NS",
     "LTIM.NS", "TATAELXSI.NS", "SRF.NS", "PIIND.NS", "UPL.NS", "AARTIIND.NS",
     "ABCAPITAL.NS", "HDFCAMC.NS", "MFSL.NS", "SBICARD.NS", "LICHSGFIN.NS",
     "TORNTPOWER.NS", "JSWENERGY.NS", "ADANIENSOL.NS", "ADANIGREEN.NS", "ADANIPOWER.NS",
@@ -3851,6 +3989,9 @@ NON_FNO_CASH_UNIVERSE: List[Tuple[str, str]] = [
 
 
 def fetch_live_fno_exclusion_set(use_cache: bool = True) -> set:
+    live_lots = fetch_live_nse_fno_lot_map(use_cache=use_cache)
+    if len(live_lots) > 50:
+        return {sym for sym in live_lots.keys() if not sym.startswith("^")}
     cache_key = "live_nse_fno_set"
     if use_cache:
         cached = _read_cache(cache_key)
@@ -4469,9 +4610,13 @@ def build_bearish_futures_universe(
         lbl, subset = build_universe(universe_id, custom_symbols)
         return (lbl, [(s, sec) for s, sec in subset if not s.startswith("^")])
 
-    # Full NSE Futures equity universe (official NSE F&O CSV + NSE_FUTURES_UNIVERSE, no indices)
-    fno_set = fetch_live_fno_exclusion_set(use_cache=use_cache)
-    merged_syms = sorted({s for s in fno_set if not s.startswith("^")} | {s for s, _ in NSE_FUTURES_UNIVERSE if not s.startswith("^")})
+    # Active NSE Futures equity universe strictly from official NSE F&O CSV (no indices or removed F&O stocks)
+    live_lots = fetch_live_nse_fno_lot_map(use_cache=use_cache)
+    if len(live_lots) > 50:
+        merged_syms = sorted(s for s in live_lots.keys() if not s.startswith("^"))
+    else:
+        fno_set = fetch_live_fno_exclusion_set(use_cache=use_cache)
+        merged_syms = sorted({s for s in fno_set if not s.startswith("^")} | {s for s, _ in NSE_FUTURES_UNIVERSE if not s.startswith("^")})
     targets = [(sym, SYMBOL_TO_RAW_SECTOR.get(sym, "Futures")) for sym in merged_syms]
     return (f"All NSE Futures Stocks ({len(targets)})", targets)
 
@@ -4829,6 +4974,7 @@ def main() -> None:
     parser.add_argument("--backtest", action="store_true", help="Run 60-day 1H historical backtest")
     parser.add_argument("--entry-alerts", action="store_true", help="Evaluate entry alerts for matched symbols")
     parser.add_argument("--journal-prices", action="store_true", help="Fetch live option LTPs for open journal entries")
+    parser.add_argument("--sectors", action="store_true", help="Fetch Top 3 Gainer & Loser NSE sectoral indices")
     parser.add_argument("--swing", action="store_true", help="Run All-NSE Non-F&O ATH/52W High + Keltner(50,5) swing scanner")
     parser.add_argument("--bearish-futures", action="store_true", help="Run Bearish Futures EMA(4)<EMA(7) + Spot Low Breakdown ATM PE scanner")
     parser.add_argument("--mode", type=str, help="bullish or bearish", default="bullish")
@@ -4836,6 +4982,12 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Bypass cache")
     parser.add_argument("--live-poll", action="store_true", help="Use short intraday TTL while keeping daily cache")
     args = parser.parse_args()
+
+    if args.sectors:
+        output = {"sectorSummary": fetch_sector_rankings("latest", use_cache=not args.force)}
+        sys.stdout.write(json.dumps(output))
+        sys.stdout.flush()
+        return
 
     if args.intraday:
         output = evaluate_hourly_vwap_pivot(

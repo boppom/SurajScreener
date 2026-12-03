@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   BookPlus,
+  CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
+  Clock,
   Play,
   RefreshCw,
   Volume2,
@@ -22,6 +23,7 @@ import type {
   ScanResponse,
   ScannedStock,
   SectorConfirmation,
+  SectorSummary,
   StockEntryAlertCard,
   SwingScanResponse,
   SwingStockMatch,
@@ -29,6 +31,7 @@ import type {
 import {
   getNotificationPermissionState,
   hasAlertBeenReceived,
+  isBearishCrossCurrent,
   markAlertsReceived,
   playOptionVwapTouchChime,
   requestDesktopNotificationPermission,
@@ -38,7 +41,6 @@ import {
 import type { AlertPopupItem } from './AlertNotificationPopup';
 import { CopySymbolButton } from './CopySymbolButton';
 import { IntradayVwapChart } from './IntradayVwapChart';
-import { SectorPanel } from './SectorPanel';
 
 type EntryStrategyTab = 'fno_scanner' | 'bearish_futures' | 'swing_screener';
 
@@ -204,6 +206,7 @@ export function EntryExitView({
   const [activeCardSource, setActiveCardSource] = useState<'fno_scanner' | 'bearish_futures' | null>(null);
 
   const [intraday, setIntraday] = useState<IntradaySetupResponse | null>(null);
+  const [fallbackSectorSummary, setFallbackSectorSummary] = useState<SectorSummary | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [showScannerRules, setShowScannerRules] = useState<boolean>(false);
@@ -232,7 +235,7 @@ export function EntryExitView({
       preferredStrikeKey ??
       (activeStrategy === 'bearish_futures' ? 'pe_atm' : isBullish ? 'ce_next' : 'pe_next')
   );
-  const [chartType, setChartType] = useState<'option' | 'spot'>('option');
+  const [chartType, setChartType] = useState<'both' | 'option' | 'spot'>('both');
   const [brokerFirstLowOverride, setBrokerFirstLowOverride] = useState<string>('');
   const [lotSizeOverride, setLotSizeOverride] = useState<string>('');
   const [lotsCount, setLotsCount] = useState<number>(1);
@@ -284,6 +287,32 @@ export function EntryExitView({
     localStrikeOverride,
     activeStrategy,
   ]);
+
+  const activeSectorSummary: SectorSummary | null =
+    intraday?.sectorSummary ??
+    scanData?.sectorSummary ??
+    bearishFuturesData?.sectorSummary ??
+    fallbackSectorSummary;
+
+  useEffect(() => {
+    if (intraday?.sectorSummary || scanData?.sectorSummary || bearishFuturesData?.sectorSummary) {
+      return;
+    }
+    let cancelled = false;
+    fetch('/api/sectors')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload) => {
+        if (!cancelled && payload?.sectorSummary) {
+          setFallbackSectorSummary(payload.sectorSummary as SectorSummary);
+        }
+      })
+      .catch(() => {
+        // ignore transient sector fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [intraday?.sectorSummary, scanData?.sectorSummary, bearishFuturesData?.sectorSummary]);
 
   const bfDerivedAlerts = useMemo<StockEntryAlertCard[]>(() => {
     return bfResults.map((r) => {
@@ -471,9 +500,20 @@ export function EntryExitView({
                 ? 'bearish_futures'
                 : `fno_scanner:${activeSignalSlot}`
             }:${a.symbol}:${a.contract}`;
-          const newlyTriggered = payload.alerts.filter(
-            (a) => a.touchedVwap && !hasAlertBeenReceived(sessionAlertKey(a))
-          );
+          const newlyTriggered = payload.alerts.filter((a) => {
+            if (!a.touchedVwap || hasAlertBeenReceived(sessionAlertKey(a))) return false;
+            if (a.sourceScanner === 'bearish_futures') {
+              const crossTime =
+                a.vwapHitAt ?? a.first1hLowBrokenAt ?? a.optFirst1hHighBrokenAt;
+              return isBearishCrossCurrent(
+                crossTime,
+                a.sessionDate || sessionDay,
+                bearishFuturesData?.marketStatus,
+                60
+              );
+            }
+            return true;
+          });
           if (newlyTriggered.length > 0) {
             markAlertsReceived(newlyTriggered.map(sessionAlertKey));
             if (audioAlertsEnabled) {
@@ -791,21 +831,30 @@ export function EntryExitView({
       : `${intraday.displaySymbol} ${activeOptChart.contract}${activeExpiryBadge} triggered ${fnoBestHit!.source} at ${fnoBestHit!.time} IST (post ${sigSlotStr} signal)${supInfo}`;
     setVwapTouchAlertLabel(label);
 
+    const bfHitTime =
+      spot1hBrokenAt && opt1hBrokenAt
+        ? spot1hBrokenAt < opt1hBrokenAt
+          ? spot1hBrokenAt
+          : opt1hBrokenAt
+        : spot1hBrokenAt ?? opt1hBrokenAt;
+    const isFreshAlertWindow = isActiveBfContext
+      ? isBearishCrossCurrent(
+          bfHitTime,
+          intraday.sessionDate,
+          intraday.marketStatus,
+          60
+        )
+      : true;
+
     const sessionAlertKey = `entry:${intraday.sessionDate}:${
       isActiveBfContext ? 'bearish_futures' : `fno_scanner:${sigSlotStr}`
     }:${intraday.symbol}:${activeOptChart.contract}`;
     if (lastVwapAlertKeyRef.current !== sessionAlertKey) {
       lastVwapAlertKeyRef.current = sessionAlertKey;
       const alreadyReceived = hasAlertBeenReceived(sessionAlertKey);
-      if (!alreadyReceived) {
+      if (isFreshAlertWindow && !alreadyReceived) {
         markAlertsReceived([sessionAlertKey]);
         setEntryAlertDismissed(false);
-        const bfHitTime =
-          spot1hBrokenAt && opt1hBrokenAt
-            ? spot1hBrokenAt < opt1hBrokenAt
-              ? spot1hBrokenAt
-              : opt1hBrokenAt
-            : spot1hBrokenAt ?? opt1hBrokenAt;
         const hitTimeStr =
           isActiveBfContext && bfHitTime
             ? `${bfHitTime} IST`
@@ -1132,21 +1181,10 @@ export function EntryExitView({
     symbolToInspect,
   ]);
 
-  const activeCardIndex = visibleOptionCards.findIndex(
-    (c) => c.displaySymbol === activeInspectSymbol
-  );
-
-  const stepOptionStock = (dir: -1 | 1) => {
-    if (visibleOptionCards.length === 0) return;
-    const cur = activeCardIndex >= 0 ? activeCardIndex : 0;
-    const nextIdx = (cur + dir + visibleOptionCards.length) % visibleOptionCards.length;
-    pickAlertCard(visibleOptionCards[nextIdx], false);
-  };
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       {/* Compact Strategy-Focused Header */}
-      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-4 space-y-3.5">
+      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-3.5 sm:p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
@@ -1381,6 +1419,75 @@ export function EntryExitView({
         )}
       </div>
 
+      {/* TOP 3 SECTOR GAINERS (ALWAYS PINNED AT TOP OF ENTRY & EXIT) */}
+      {activeSectorSummary && activeSectorSummary.topGainers.length > 0 && (
+        <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+          <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900">
+                Top 3 Sector Gainers
+              </h3>
+              <span className="text-[11px] text-slate-500">
+                {isBullish
+                  ? 'Confirm bullish CE trades in these sectors'
+                  : 'Strongest sectors today'}
+              </span>
+            </div>
+            {!isBullish && activeSectorSummary.topLosers.length > 0 && (
+              <span className="text-[11px] font-semibold text-red-700 font-mono">
+                Top 3 Losers:{' '}
+                {activeSectorSummary.topLosers
+                  .map(
+                    (s) =>
+                      `#${s.rank} ${s.name.replace(/^Nifty\s+/i, '')} (${
+                        s.changePct >= 0 ? '+' : ''
+                      }${s.changePct.toFixed(2)}%)`
+                  )
+                  .join(' · ')}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            {activeSectorSummary.topGainers.map((sec) => {
+              const activeSecIdx = intraday?.sectorConfirmation?.indexName ?? '';
+              const isMatchedSec =
+                activeSecIdx &&
+                activeSecIdx.toLowerCase() === sec.name.toLowerCase();
+              return (
+                <div
+                  key={sec.symbol}
+                  className={`px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-xs ${
+                    isMatchedSec ? 'bg-green-50/70' : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">
+                      #{sec.rank} {sec.name}
+                      {isMatchedSec && (
+                        <span className="ml-1.5 text-[11px] text-green-700 font-semibold">
+                          (Active Stock)
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-500">
+                      Index {sec.close.toFixed(1)}
+                    </div>
+                  </div>
+                  <span
+                    className={`font-mono tabular-nums font-bold text-xs shrink-0 ${
+                      sec.changePct >= 0 ? 'text-green-700' : 'text-red-700'
+                    }`}
+                  >
+                    {sec.changePct >= 0 ? '+' : ''}
+                    {sec.changePct.toFixed(2)}%
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* STRATEGY 1: F&O SCANNER — COMPACT CHRONOLOGICAL TIMESTAMP QUEUE (1 STOCK INSPECTED BELOW) */}
       {activeStrategy === 'fno_scanner' && (
         <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
@@ -1595,7 +1702,7 @@ export function EntryExitView({
                 Bearish Futures Qualified Queue · 1st 1H Cross ({bfTriggeredCards.length} Ready)
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                Stocks qualify only after price crosses Spot 1st 1H Low or Option 1st 1H High (10:15+) · Sorted by exact cross timestamp; 1 stock inspected below
+                Stocks qualify after Spot 1st 1H Low or Option 1st 1H High crosses (10:15+) · Alerts fire only for current crosses (within 1 hour); older morning crosses do not re-alert
               </p>
             </div>
             {onRunBearishFutures && (
@@ -1662,6 +1769,13 @@ export function EntryExitView({
                       ? `Spot 1H Low < ₹${(card.first1hLow ?? 0).toFixed(2)}`
                       : `Opt 1H High > ₹${(card.optFirst1hHigh ?? 0).toFixed(2)}`);
 
+                  const isCurrentCross = isBearishCrossCurrent(
+                    crossTime,
+                    card.sessionDate || bearishFuturesData?.lastTradingDate,
+                    bearishFuturesData?.marketStatus,
+                    60
+                  );
+
                   return (
                     <div
                       key={`bf-row-${card.symbol}-${card.strikeKey}`}
@@ -1693,8 +1807,12 @@ export function EntryExitView({
                       </div>
 
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="text-xs font-mono tabular-nums font-bold text-red-700 whitespace-nowrap">
-                          {crossTime} IST
+                        <span
+                          className={`text-xs font-mono tabular-nums font-bold whitespace-nowrap ${
+                            isCurrentCross ? 'text-red-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {crossTime} IST {!isCurrentCross ? '(>1h · No Alert)' : '(Current)'}
                         </span>
                         <span className="text-xs text-slate-700 font-medium whitespace-nowrap">
                           {crossTrigger}
@@ -1881,61 +1999,7 @@ export function EntryExitView({
         </div>
       )}
 
-      {/* Compact Single-Stock Switcher Strip (Visible even when scrolled to Option Entry & Exit) */}
-      {activeStrategy !== 'swing_screener' && visibleOptionCards.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-300/90 rounded-lg px-3.5 py-2 shadow-xs">
-          <button
-            type="button"
-            onClick={() => stepOptionStock(-1)}
-            disabled={visibleOptionCards.length <= 1}
-            className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-          >
-            <ChevronLeft className="w-4 h-4" />
-            Prev
-          </button>
-
-          <div className="flex items-center gap-2 min-w-0 flex-1 justify-center">
-            <span className="text-xs font-mono font-semibold text-slate-600 whitespace-nowrap">
-              {activeCardIndex >= 0 ? activeCardIndex + 1 : 1} of {visibleOptionCards.length}
-            </span>
-            <select
-              aria-label="Select matched stock to inspect"
-              value={activeInspectSymbol}
-              onChange={(e) => {
-                const picked = visibleOptionCards.find(
-                  (c) => c.displaySymbol === e.target.value
-                );
-                if (picked) pickAlertCard(picked, false);
-              }}
-              className="max-w-xs sm:max-w-md px-2.5 py-1.5 min-h-[40px] text-xs font-mono font-semibold border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 truncate"
-            >
-              {visibleOptionCards.map((c, idx) => {
-                const sc = c.sectorConfirmation;
-                const secTxt = sc ? (sc.confirmed ? sc.label : sc.indexName) : c.sector ?? '';
-                const hitTxt = c.touchedVwap
-                  ? `${c.vwapHitAt ?? nextWaitSlotLabel ?? 'Live'} IST${c.triggerSource ? ` (${c.triggerSource})` : ''}`
-                  : `Waiting ${nextWaitSlotLabel ? `${nextWaitSlotLabel}+` : ''}`;
-                return (
-                  <option key={`sw-${c.symbol}-${c.strikeKey}`} value={c.displaySymbol}>
-                    {idx + 1}. {c.displaySymbol} {c.contract} · {hitTxt}
-                    {secTxt ? ` · ${secTxt}` : ''}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => stepOptionStock(1)}
-            disabled={visibleOptionCards.length <= 1}
-            className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
-          >
-            Next
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {/* Prev / Next switcher intentionally removed — pick any stock directly from the chronological queue above */}
 
       {activeStrategy !== 'swing_screener' && vwapTouchAlertLabel && !entryAlertDismissed && (
         <div
@@ -2205,76 +2269,318 @@ export function EntryExitView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* Left 7 cols: Interactive Strike Selector + 1H Option/Spot Chart + Sectors */}
-            <div className="xl:col-span-7 space-y-5">
-              {/* Chart & Strike Selector Toolbar */}
-              <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-md">
-                  {(
-                    [
-                      ['ce_next', `${intraday.displaySymbol} ${intraday.entryPlan.nextAtmCeStrike} CE (Next-ATM)`],
-                      ['pe_next', `${intraday.displaySymbol} ${intraday.entryPlan.nextAtmPeStrike} PE (Next-ATM)`],
-                      ['ce_atm', `${intraday.displaySymbol} ${intraday.entryPlan.atmStrike} CE (ATM)`],
-                      ['pe_atm', `${intraday.displaySymbol} ${intraday.entryPlan.atmStrike} PE (ATM)`],
-                    ] as Array<[OptionChartKey, string]>
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setSelectedStrikeKey(key)}
-                      className={`px-2.5 py-1.5 text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        selectedStrikeKey === key
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <CopySymbolButton
-                    text={`${intraday.displaySymbol} ${
-                      activeOptChart?.contract ?? intraday.entryPlan.recommendedContract
-                    }`}
-                    label="Copy Strike"
-                  />
+          {intraday.optionsAvailable === false && (
+            <div className="border border-red-300 bg-red-50 text-red-950 rounded-lg px-4 py-3 flex items-start gap-2.5 text-xs shadow-xs">
+              <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <div className="font-bold">
+                  Options Not Available for {intraday.displaySymbol}
                 </div>
+                <p className="text-red-900/90 leading-relaxed">
+                  {intraday.displaySymbol} has no active NSE F&amp;O option chain (excluded/removed from NSE F&amp;O list). Only active NSE F&amp;O stocks can be traded with CE/PE strikes.
+                </p>
+              </div>
+            </div>
+          )}
 
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
-                  <button
-                    type="button"
-                    onClick={() => setChartType('option')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      chartType === 'option'
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+          {/* OPTION CHART ENTRY CONDITIONS (VWAP 45° ANGLE + PRICE TOUCH CHECKLIST) */}
+          {activeOptChart && (() => {
+            const optAngleCur = activeOptChart.angleCurrentDeg ?? 0;
+            const optAngle1015 = activeOptChart.angle1015Deg ?? 0;
+            const optBestAngle = activeOptChart.bestPostAngleDeg ?? optAngleCur;
+            const opt45Met = Boolean(
+              activeOptChart.vwapAngle45Passed ??
+                (optAngleCur >= 45 || optBestAngle >= 45)
+            );
+            const spotAngleCur = intraday.vwapAngle?.currentDeg ?? 0;
+            const optVwapPrice = activeOptChart.currentVwap ?? 0;
+            const optLtp = activeOptChart.currentPremium ?? 0;
+            const optDistPct =
+              activeOptChart.distanceFromVwapPct ??
+              (optVwapPrice > 0
+                ? Math.round(((optLtp - optVwapPrice) / optVwapPrice) * 10000) / 100
+                : 0);
+            const onVwapNow = Boolean(activeOptChart.onVwapNow ?? Math.abs(optDistPct) <= 2.5);
+            const touchedVwapPost = Boolean(activeOptChart.vwapHitAt);
+            const priceOn45Vwap = onVwapNow || touchedVwapPost;
+            const optSlHeld = Boolean(
+              activeOptChart.slIntact ?? optLtp >= optionSlPremium
+            );
+            const spotSlHeld = !intraday.spotStopLoss?.brokenOnLastClose;
+            const slConditionMet = optSlHeld && spotSlHeld;
+            const sectorConfirmed = Boolean(intraday.sectorConfirmation?.confirmed);
+            const buyReadyNow = Boolean(
+              intraday.optionsAvailable !== false &&
+                opt45Met &&
+                priceOn45Vwap &&
+                slConditionMet
+            );
+
+            const waitReasons: string[] = [];
+            if (intraday.optionsAvailable === false) {
+              waitReasons.push(`${intraday.displaySymbol} is not in NSE F&O options`);
+            } else {
+              if (!opt45Met) {
+                waitReasons.push(
+                  `Option VWAP angle is ${optAngleCur >= 0 ? '+' : ''}${optAngleCur.toFixed(1)}° (needs ≥ +45° upward slope)`
+                );
+              }
+              if (!priceOn45Vwap) {
+                waitReasons.push(
+                  `Option LTP ₹${optLtp.toFixed(2)} is ${optDistPct >= 0 ? '+' : ''}${optDistPct.toFixed(1)}% from VWAP ₹${optVwapPrice.toFixed(2)} (wait for pullback onto 45° VWAP)`
+                );
+              }
+              if (!slConditionMet) {
+                waitReasons.push('Stop Loss level breached on Option 09:15 Low or Spot 1H close');
+              }
+            }
+
+            return (
+              <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+                <div
+                  className={`px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                    buyReadyNow
+                      ? 'bg-green-50 border-green-200'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {buyReadyNow ? (
+                      <CheckCircle2 className="w-4 h-4 text-green-700 shrink-0" />
+                    ) : (
+                      <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                    )}
+                    <h3 className="text-xs sm:text-sm font-bold text-slate-900">
+                      Option Chart Entry Conditions · {intraday.displaySymbol} {activeOptChart.contract}
+                    </h3>
+                  </div>
+                  <span
+                    className={`text-xs font-mono font-bold ${
+                      buyReadyNow ? 'text-green-800' : 'text-amber-800'
                     }`}
                   >
-                    1H Option Chart
-                  </button>
+                    {buyReadyNow
+                      ? 'BUY READY ON 45° OPTION VWAP'
+                      : 'WAIT FOR 45° VWAP CONDITION'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
+                  {/* 1. Option VWAP 45-degree Slope */}
+                  <div className="p-3.5 sm:p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        1. Opt VWAP 45° Angle
+                      </span>
+                      <span
+                        className={`font-mono font-bold text-[11px] ${
+                          opt45Met ? 'text-green-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {opt45Met ? 'MET' : 'WAIT'}
+                      </span>
+                    </div>
+                    <div
+                      className={`text-base font-mono tabular-nums font-bold ${
+                        opt45Met ? 'text-green-700' : 'text-slate-900'
+                      }`}
+                    >
+                      {optAngleCur >= 0 ? '+' : ''}
+                      {optAngleCur.toFixed(1)}°{' '}
+                      <span className="text-xs font-normal text-slate-500">
+                        (Peak {optBestAngle >= 0 ? '+' : ''}
+                        {optBestAngle.toFixed(1)}°)
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                      Req ≥ +45° · 10:15 {optAngle1015 >= 0 ? '+' : ''}
+                      {optAngle1015.toFixed(1)}° · Spot {spotAngleCur >= 0 ? '+' : ''}
+                      {spotAngleCur.toFixed(1)}°
+                    </div>
+                  </div>
+
+                  {/* 2. Price on 45-deg Option VWAP / Fib */}
+                  <div className="p-3.5 sm:p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        2. Price on Opt VWAP
+                      </span>
+                      <span
+                        className={`font-mono font-bold text-[11px] ${
+                          priceOn45Vwap ? 'text-green-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {onVwapNow ? 'ON VWAP' : touchedVwapPost ? 'HIT' : 'WAIT'}
+                      </span>
+                    </div>
+                    <div className="text-base font-mono tabular-nums font-bold text-slate-900">
+                      ₹{optLtp.toFixed(2)}{' '}
+                      <span className="text-xs font-semibold text-blue-700">
+                        vs VWAP ₹{optVwapPrice.toFixed(2)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                      Gap {optDistPct >= 0 ? '+' : ''}
+                      {optDistPct.toFixed(1)}%
+                      {activeOptChart.vwapHitAt
+                        ? ` · Opt Hit ${activeOptChart.vwapHitAt} IST`
+                        : ' · No post-signal hit yet'}
+                    </div>
+                  </div>
+
+                  {/* 3. Option 09:15 Low & Spot SL Held */}
+                  <div className="p-3.5 sm:p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        3. 09:15 Low &amp; Spot SL
+                      </span>
+                      <span
+                        className={`font-mono font-bold text-[11px] ${
+                          slConditionMet ? 'text-green-700' : 'text-red-700'
+                        }`}
+                      >
+                        {slConditionMet ? 'HELD' : 'BROKEN'}
+                      </span>
+                    </div>
+                    <div className="text-base font-mono tabular-nums font-bold text-slate-900">
+                      Opt SL ₹{optionSlPremium.toFixed(2)}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                      Spot SL ₹{intraday.spotStopLoss.level.toFixed(2)} (
+                      {spotSlHeld ? 'Intact' : 'Broken'})
+                    </div>
+                  </div>
+
+                  {/* 4. Top 3 Sector Gainer/Loser */}
+                  <div className="p-3.5 sm:p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        4. Top 3 Sector
+                      </span>
+                      <span
+                        className={`font-mono font-bold text-[11px] ${
+                          sectorConfirmed
+                            ? isBullish
+                              ? 'text-green-700'
+                              : 'text-red-700'
+                            : 'text-slate-500'
+                        }`}
+                      >
+                        {sectorConfirmed ? 'YES' : 'NO'}
+                      </span>
+                    </div>
+                    <div className="text-sm font-bold text-slate-900 truncate">
+                      {intraday.sectorConfirmation?.indexName || intraday.sector}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                      {formatTop3SectorLabel(
+                        intraday.sectorConfirmation,
+                        effectiveMode,
+                        intraday.sector,
+                        false
+                      )}
+                      {intraday.sectorConfirmation?.changePct !== null &&
+                      intraday.sectorConfirmation?.changePct !== undefined
+                        ? ` (${intraday.sectorConfirmation.changePct >= 0 ? '+' : ''}${intraday.sectorConfirmation.changePct.toFixed(2)}%)`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+
+                {waitReasons.length > 0 && (
+                  <div className="px-4 sm:px-5 py-2.5 bg-amber-50/70 border-t border-amber-200/70 text-xs text-amber-950 font-medium">
+                    Action Note: {waitReasons.join(' · ')}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* CHARTS FIRST: STRIKE SELECTOR + 1H OPTION CHART + 1H SPOT CHART */}
+          <div className="space-y-4">
+            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-md overflow-x-auto max-w-full">
+                {(
+                  [
+                    ['ce_next', `${intraday.displaySymbol} ${intraday.entryPlan.nextAtmCeStrike} CE (Next-ATM)`],
+                    ['pe_next', `${intraday.displaySymbol} ${intraday.entryPlan.nextAtmPeStrike} PE (Next-ATM)`],
+                    ['ce_atm', `${intraday.displaySymbol} ${intraday.entryPlan.atmStrike} CE (ATM)`],
+                    ['pe_atm', `${intraday.displaySymbol} ${intraday.entryPlan.atmStrike} PE (ATM)`],
+                  ] as Array<[OptionChartKey, string]>
+                ).map(([key, label]) => (
                   <button
+                    key={key}
                     type="button"
-                    onClick={() => setChartType('spot')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      chartType === 'spot'
+                    onClick={() => setSelectedStrikeKey(key)}
+                    className={`px-3 py-2 min-h-[40px] text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      selectedStrikeKey === key
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    1H Spot Chart
+                    {label}
                   </button>
-                </div>
+                ))}
+                <CopySymbolButton
+                  text={`${intraday.displaySymbol} ${
+                    activeOptChart?.contract ?? intraday.entryPlan.recommendedContract
+                  }`}
+                  label="Copy"
+                />
               </div>
 
-              {chartType === 'option' && activeOptChart ? (
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setChartType('both')}
+                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    chartType === 'both'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Option + Spot
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartType('option')}
+                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    chartType === 'option'
+                      ? 'bg-white text-blue-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Option Chart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartType('spot')}
+                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    chartType === 'spot'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Spot Chart
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`grid gap-5 items-start ${
+                chartType === 'both' ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'
+              }`}
+            >
+              {(chartType === 'both' || chartType === 'option') && activeOptChart && (
                 <IntradayVwapChart
-                  title={`${intraday.displaySymbol} ${activeOptChart.contract}${activeOptChart.expiryLabel ? ` (${activeOptChart.expiryLabel})` : ''} · 1-Hour Option Chart (${intraday.sessionDate})`}
+                  title={`${intraday.displaySymbol} ${activeOptChart.contract}${activeOptChart.expiryLabel ? ` (${activeOptChart.expiryLabel})` : ''} · 1H Option Chart (${intraday.sessionDate})`}
                   subtitle={
                     isActiveBfContext
-                      ? 'Green: 3 Profit Targets · Blue: BF 1H Breakout Entry · Purple: Active TSL · Red: 09:15 Low SL'
-                      : 'Green: 3 Profit Targets · Blue: Opt VWAP & Fib Support · Purple: Active TSL · Red: 09:15 Low SL'
+                      ? 'Green VWAP = ≥+45° · Targets (Green) · BF Entry (Blue) · TSL (Purple) · 09:15 Low SL (Red)'
+                      : 'Green VWAP = ≥+45° · Opt Entry/VWAP (Blue) · 3 Targets (Green) · TSL (Purple) · 09:15 Low SL (Red)'
                   }
                   bars={activeOptChart.bars}
+                  optionMode
                   markers={[
                     ...optionTargets.map((t) => ({
                       label: `T${t.step} (${t.label})`,
@@ -2318,196 +2624,203 @@ export function EntryExitView({
                     },
                   ]}
                 />
-              ) : (
-                <IntradayVwapChart
-                  title={`${intraday.displaySymbol} Spot · 1-Hour Candle Chart (${intraday.sessionDate})`}
-                  subtitle="Blue line: 1H Session VWAP · Dashed: Fibonacci Levels · Highlighted: 10:15 1-Hour Candle"
-                  bars={intraday.bars}
-                  pivots={intraday.pivots}
-                />
               )}
 
-              <SectorPanel sectorSummary={intraday.sectorSummary} mode={effectiveMode} />
+              {(chartType === 'both' || chartType === 'spot') && (
+                <IntradayVwapChart
+                  title={`${intraday.displaySymbol} Spot · 1-Hour Candle Chart (${intraday.sessionDate})`}
+                  subtitle="Green VWAP = 45° Slope Met · Dashed: Fibonacci Levels · Highlighted: 10:15 1H Candle"
+                  bars={intraday.bars}
+                  pivots={intraday.pivots}
+                  isBearishSpot={!isBullish}
+                />
+              )}
             </div>
+          </div>
 
-            {/* Right 5 cols: Simplified Option Entry & Exit Plan + 3-Target TSL + Stop Loss Values */}
-            <div className="xl:col-span-5 space-y-5">
-              <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-                <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        {isActiveBfContext ? 'Bearish 1H Breakout Plan' : 'Option Entry & Exit Plan'} (
-                        {intraday.displaySymbol}{' '}
-                        {activeOptChart?.contract ?? intraday.entryPlan.recommendedContract})
-                      </h3>
-                      <CopySymbolButton
-                        text={`${intraday.displaySymbol} ${
-                          activeOptChart?.contract ?? intraday.entryPlan.recommendedContract
-                        }`}
-                        label="Copy"
-                      />
-                    </div>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {isActiveBfContext
-                        ? `Spot 1st 1H Low / Option 1st 1H High breakout entry · ${activeOptChart?.expiryLabel ?? intraday.expiry?.expiryLabel ?? ''} (${activeOptChart?.dteDays ?? intraday.expiry?.dteDays ?? '—'} DTE)`
-                        : 'Simplified risk, capital, and VWAP/Fib target plan per trade'}
-                    </p>
+          {/* OPTION ENTRY & EXIT PLAN + 3 TARGETS & TSL + STOP LOSS RULES (STRICTLY BELOW CHARTS) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+            {/* Left column below charts: Option Entry & Exit Plan */}
+            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+              <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      {isActiveBfContext ? 'Bearish 1H Breakout Plan' : 'Option Entry & Exit Plan'} (
+                      {intraday.displaySymbol}{' '}
+                      {activeOptChart?.contract ?? intraday.entryPlan.recommendedContract})
+                    </h3>
+                    <CopySymbolButton
+                      text={`${intraday.displaySymbol} ${
+                        activeOptChart?.contract ?? intraday.entryPlan.recommendedContract
+                      }`}
+                      label="Copy"
+                    />
                   </div>
-                </div>
-
-                <div className="divide-y divide-slate-200/70 text-xs">
-                  <div className="px-5 py-3 bg-blue-50/40 flex items-center justify-between gap-3">
-                    <span className="font-semibold text-slate-800">
-                      {isActiveBfContext
-                        ? 'Entry Price (Spot 1H Low / Opt 1H High)'
-                        : 'Entry Price (VWAP or Fib Below)'}
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-blue-700 text-right">
-                      ₹{optionEntryPremium.toFixed(2)}
-                      {!isActiveBfContext && activeOptChart?.supportPivot
-                        ? ` or ${activeOptChart.supportPivot.label} ₹${activeOptChart.supportPivot.price.toFixed(2)}`
-                        : ''}
-                    </span>
-                  </div>
-
-                  <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
-                    <span className="text-slate-700 font-medium">
-                      Strike Lot Size &amp; Lots
-                    </span>
-                    <div className="flex items-center gap-2 font-mono tabular-nums">
-                      <label htmlFor="lot-size-input" className="text-[11px] text-slate-500">
-                        Lot
-                      </label>
-                      <input
-                        id="lot-size-input"
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={lotSizeOverride}
-                        onChange={(e) => setLotSizeOverride(e.target.value)}
-                        placeholder={String(defaultLotSize)}
-                        className="w-20 px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                      <span className="text-slate-400">×</span>
-                      <label htmlFor="lots-count-input" className="text-[11px] text-slate-500">
-                        Lots
-                      </label>
-                      <input
-                        id="lots-count-input"
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={lotsCount}
-                        onChange={(e) => setLotsCount(Math.max(1, Number(e.target.value) || 1))}
-                        className="w-14 px-2 py-1 text-xs font-mono border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                      <span className="text-slate-700 font-semibold">= {totalQty} qty</span>
-                    </div>
-                  </div>
-
-                  <div className="px-5 py-3 bg-slate-50/80 flex items-center justify-between gap-3">
-                    <span className="font-bold text-slate-900">Capital Required (Per Trade)</span>
-                    <span className="font-mono tabular-nums font-bold text-slate-900 text-sm">
-                      ₹{formatInr(capitalValue)}{' '}
-                      <span className="font-normal text-xs text-slate-600">
-                        (₹{optionEntryPremium.toFixed(2)} × {totalQty})
-                      </span>
-                    </span>
-                  </div>
-
-                  <div className="px-5 py-3 bg-red-50/40 space-y-1">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="font-semibold text-red-900">
-                        Max Loss Risk per Trade (SL ₹{optionSlPremium.toFixed(2)})
-                      </span>
-                      <span className="font-mono tabular-nums font-bold text-red-700 text-sm">
-                        -₹{formatInr(stopLossValue)}
-                      </span>
-                    </div>
-                    <div className="text-[11px] font-mono tabular-nums text-red-800/90">
-                      Risk = (Entry ₹{optionEntryPremium.toFixed(2)} − 09:15 Low ₹{optionSlPremium.toFixed(2)}) = ₹{slRiskPerUnit.toFixed(2)}/unit × {totalQty} qty
-                    </div>
-                  </div>
-
-                  <div className="px-5 py-3 bg-green-50/40 flex items-center justify-between gap-3">
-                    <span className="font-semibold text-green-900">
-                      1st Target Profit ({optionTarget1?.label ?? 'R1'} · ₹{optionTargetPremium.toFixed(2)})
-                    </span>
-                    <span className="font-mono tabular-nums font-bold text-green-700 text-sm">
-                      +₹{formatInr(targetProfitValue)}
-                      {riskReward !== null ? ` (1:${riskReward.toFixed(1)} R:R)` : ''}
-                    </span>
-                  </div>
-
-                  <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span className="text-slate-600">
-                      {isActiveBfContext ? 'Bearish 1H Checks:' : 'Spot Checks:'}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
-                      {isActiveBfContext ? (
-                        <>
-                          <span
-                            className={
-                              matchedInBf?.first1hLowBroken
-                                ? 'text-red-700 font-semibold'
-                                : 'text-slate-500'
-                            }
-                          >
-                            {matchedInBf?.first1hLowBroken ? '✓' : '·'} Spot 1H Low &lt;₹
-                            {(intraday.firstCandle?.low ?? 0).toFixed(1)}
-                          </span>
-                          <span
-                            className={
-                              matchedInBf?.optFirst1hHighBroken
-                                ? 'text-red-700 font-semibold'
-                                : 'text-slate-500'
-                            }
-                          >
-                            {matchedInBf?.optFirst1hHighBroken ? '✓' : '·'} Opt 1H High &gt;₹
-                            {(activeOptChart?.firstCandleHigh ?? activeOptChart?.bars?.[0]?.high ?? 0).toFixed(1)}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className={intraday.candle1015.touchedVwap ? 'text-green-700 font-semibold' : 'text-slate-500'}>
-                            {intraday.candle1015.touchedVwap ? '✓' : '✗'} 10:15 VWAP
-                          </span>
-                          <span className={angleReady ? 'text-green-700 font-semibold' : 'text-slate-500'}>
-                            {angleReady ? '✓' : '✗'} Angle {intraday.vwapAngle.currentDeg >= 0 ? '+' : ''}{intraday.vwapAngle.currentDeg.toFixed(1)}°
-                          </span>
-                        </>
-                      )}
-                      <span
-                        className={
-                          intraday.sectorConfirmation.confirmed
-                            ? isBullish
-                              ? 'text-green-700 font-bold'
-                              : 'text-red-700 font-bold'
-                            : 'text-slate-600 font-semibold'
-                        }
-                      >
-                        {intraday.sectorConfirmation.confirmed ? '✓ ' : '✗ '}
-                        {formatTop3SectorLabel(
-                          intraday.sectorConfirmation,
-                          effectiveMode,
-                          intraday.sector,
-                          true
-                        )}
-                        {intraday.sectorConfirmation.changePct !== null &&
-                        intraday.sectorConfirmation.changePct !== undefined
-                          ? ` (${intraday.sectorConfirmation.changePct >= 0 ? '+' : ''}${intraday.sectorConfirmation.changePct.toFixed(2)}%)`
-                          : ''}
-                      </span>
-                    </div>
-                  </div>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {isActiveBfContext
+                      ? `Spot 1st 1H Low / Option 1st 1H High breakout entry · ${activeOptChart?.expiryLabel ?? intraday.expiry?.expiryLabel ?? ''} (${activeOptChart?.dteDays ?? intraday.expiry?.dteDays ?? '—'} DTE)`
+                      : 'Simplified risk, capital, and VWAP/Fib target plan per trade'}
+                  </p>
                 </div>
               </div>
 
-              {/* 3-Target Ladder + Trailing Stop Loss (TSL) */}
+              <div className="divide-y divide-slate-200/70 text-xs">
+                <div className="px-4 sm:px-5 py-3 bg-blue-50/40 flex items-center justify-between gap-3">
+                  <span className="font-semibold text-slate-800">
+                    {isActiveBfContext
+                      ? 'Entry Price (Spot 1H Low / Opt 1H High)'
+                      : 'Entry Price (VWAP or Fib Below)'}
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-blue-700 text-right">
+                    ₹{optionEntryPremium.toFixed(2)}
+                    {!isActiveBfContext && activeOptChart?.supportPivot
+                      ? ` or ${activeOptChart.supportPivot.label} ₹${activeOptChart.supportPivot.price.toFixed(2)}`
+                      : ''}
+                  </span>
+                </div>
+
+                <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60">
+                  <span className="text-slate-700 font-medium">
+                    Strike Lot Size &amp; Lots
+                  </span>
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    <label htmlFor="lot-size-input" className="text-[11px] text-slate-500">
+                      Lot
+                    </label>
+                    <input
+                      id="lot-size-input"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={lotSizeOverride}
+                      onChange={(e) => setLotSizeOverride(e.target.value)}
+                      placeholder={String(defaultLotSize)}
+                      className="w-20 px-2.5 py-2 min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <span className="text-slate-400">×</span>
+                    <label htmlFor="lots-count-input" className="text-[11px] text-slate-500">
+                      Lots
+                    </label>
+                    <input
+                      id="lots-count-input"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={lotsCount}
+                      onChange={(e) => setLotsCount(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-16 px-2.5 py-2 min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 rounded bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                    <span className="text-slate-700 font-semibold">= {totalQty} qty</span>
+                  </div>
+                </div>
+
+                <div className="px-4 sm:px-5 py-3 bg-slate-50/80 flex items-center justify-between gap-3">
+                  <span className="font-bold text-slate-900">Capital Required (Per Trade)</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-900 text-sm">
+                    ₹{formatInr(capitalValue)}{' '}
+                    <span className="font-normal text-xs text-slate-600">
+                      (₹{optionEntryPremium.toFixed(2)} × {totalQty})
+                    </span>
+                  </span>
+                </div>
+
+                <div className="px-4 sm:px-5 py-3 bg-red-50/40 space-y-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-semibold text-red-900">
+                      Max Loss Risk per Trade (SL ₹{optionSlPremium.toFixed(2)})
+                    </span>
+                    <span className="font-mono tabular-nums font-bold text-red-700 text-sm">
+                      -₹{formatInr(stopLossValue)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono tabular-nums text-red-800/90">
+                    Risk = (Entry ₹{optionEntryPremium.toFixed(2)} − 09:15 Low ₹{optionSlPremium.toFixed(2)}) = ₹{slRiskPerUnit.toFixed(2)}/unit × {totalQty} qty
+                  </div>
+                </div>
+
+                <div className="px-4 sm:px-5 py-3 bg-green-50/40 flex items-center justify-between gap-3">
+                  <span className="font-semibold text-green-900">
+                    1st Target Profit ({optionTarget1?.label ?? 'R1'} · ₹{optionTargetPremium.toFixed(2)})
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-green-700 text-sm">
+                    +₹{formatInr(targetProfitValue)}
+                    {riskReward !== null ? ` (1:${riskReward.toFixed(1)} R:R)` : ''}
+                  </span>
+                </div>
+
+                <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-600">
+                    {isActiveBfContext ? 'Bearish 1H Checks:' : 'Spot & Option Checks:'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+                    {isActiveBfContext ? (
+                      <>
+                        <span
+                          className={
+                            matchedInBf?.first1hLowBroken
+                              ? 'text-red-700 font-semibold'
+                              : 'text-slate-500'
+                          }
+                        >
+                          {matchedInBf?.first1hLowBroken ? '✓' : '·'} Spot 1H Low &lt;₹
+                          {(intraday.firstCandle?.low ?? 0).toFixed(1)}
+                        </span>
+                        <span
+                          className={
+                            matchedInBf?.optFirst1hHighBroken
+                              ? 'text-red-700 font-semibold'
+                              : 'text-slate-500'
+                          }
+                        >
+                          {matchedInBf?.optFirst1hHighBroken ? '✓' : '·'} Opt 1H High &gt;₹
+                          {(activeOptChart?.firstCandleHigh ?? activeOptChart?.bars?.[0]?.high ?? 0).toFixed(1)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className={activeOptChart?.vwapAngle45Passed ? 'text-green-700 font-semibold' : 'text-slate-500'}>
+                          {activeOptChart?.vwapAngle45Passed ? '✓' : '✗'} Opt VWAP {(activeOptChart?.angleCurrentDeg ?? 0) >= 0 ? '+' : ''}{(activeOptChart?.angleCurrentDeg ?? 0).toFixed(1)}°
+                        </span>
+                        <span className={intraday.candle1015.touchedVwap ? 'text-green-700 font-semibold' : 'text-slate-500'}>
+                          {intraday.candle1015.touchedVwap ? '✓' : '✗'} 10:15 VWAP
+                        </span>
+                        <span className={angleReady ? 'text-green-700 font-semibold' : 'text-slate-500'}>
+                          {angleReady ? '✓' : '✗'} Spot {intraday.vwapAngle.currentDeg >= 0 ? '+' : ''}{intraday.vwapAngle.currentDeg.toFixed(1)}°
+                        </span>
+                      </>
+                    )}
+                    <span
+                      className={
+                        intraday.sectorConfirmation.confirmed
+                          ? isBullish
+                            ? 'text-green-700 font-bold'
+                            : 'text-red-700 font-bold'
+                          : 'text-slate-600 font-semibold'
+                      }
+                    >
+                      {intraday.sectorConfirmation.confirmed ? '✓ ' : '✗ '}
+                      {formatTop3SectorLabel(
+                        intraday.sectorConfirmation,
+                        effectiveMode,
+                        intraday.sector,
+                        true
+                      )}
+                      {intraday.sectorConfirmation.changePct !== null &&
+                      intraday.sectorConfirmation.changePct !== undefined
+                        ? ` (${intraday.sectorConfirmation.changePct >= 0 ? '+' : ''}${intraday.sectorConfirmation.changePct.toFixed(2)}%)`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right column below charts: 3 Targets & TSL + Stop Loss Rules */}
+            <div className="space-y-5">
               {optionTargets.length > 0 && (
                 <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-                  <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                     <div>
                       <h3 className="text-sm font-semibold text-slate-900">
                         3 Targets &amp; Trailing Stop Loss (TSL)
@@ -2526,7 +2839,7 @@ export function EntryExitView({
                   </div>
 
                   {activeOptionTsl && (
-                    <div className="px-5 py-2.5 bg-purple-50/70 border-b border-purple-200/70 text-xs text-purple-950 font-medium">
+                    <div className="px-4 sm:px-5 py-2.5 bg-purple-50/70 border-b border-purple-200/70 text-xs text-purple-950 font-medium">
                       {activeOptionTsl.reason}
                     </div>
                   )}
@@ -2535,10 +2848,10 @@ export function EntryExitView({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
-                          <th className="py-2 px-4">Target</th>
-                          <th className="py-2 px-3 text-right">Profit Price</th>
-                          <th className="py-2 px-3 text-right">Profit ({safeLots} Lot)</th>
-                          <th className="py-2 px-4 text-right">Trail SL (TSL)</th>
+                          <th className="py-2 px-3 sm:px-4">Target</th>
+                          <th className="py-2 px-2.5 sm:px-3 text-right">Profit Price</th>
+                          <th className="py-2 px-2.5 sm:px-3 text-right">Profit ({safeLots} Lot)</th>
+                          <th className="py-2 px-3 sm:px-4 text-right">Trail SL (TSL)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/70 font-mono tabular-nums">
@@ -2551,7 +2864,7 @@ export function EntryExitView({
                               key={tgt.step}
                               className={tgt.hit ? 'bg-green-50/50' : ''}
                             >
-                              <td className="py-2.5 px-4 font-sans">
+                              <td className="py-2.5 px-3 sm:px-4 font-sans">
                                 <span className="font-semibold text-slate-900">
                                   T{tgt.step} ({tgt.label})
                                 </span>
@@ -2561,13 +2874,13 @@ export function EntryExitView({
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-semibold text-green-700">
+                              <td className="py-2.5 px-2.5 sm:px-3 text-right font-semibold text-green-700">
                                 ₹{tgt.price.toFixed(2)}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-semibold text-green-700">
+                              <td className="py-2.5 px-2.5 sm:px-3 text-right font-semibold text-green-700">
                                 +₹{formatInr(scaledProfit)}
                               </td>
-                              <td className="py-2.5 px-4 text-right text-red-700 font-semibold">
+                              <td className="py-2.5 px-3 sm:px-4 text-right text-red-700 font-semibold">
                                 ₹{tgt.tslPrice.toFixed(2)}{' '}
                                 <span className="text-[11px] font-sans font-normal text-slate-500">
                                   ({tgt.tslLabel})
@@ -2584,7 +2897,7 @@ export function EntryExitView({
 
               {/* Stop Loss Rules (Exit Immediately) with exact Loss Values */}
               <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-                <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900">
                     Stop Loss Rules (Exit Immediately)
                   </h3>
@@ -2594,7 +2907,7 @@ export function EntryExitView({
                 </div>
 
                 <div className="divide-y divide-slate-200/70 text-xs">
-                  <div className="p-5 space-y-2.5">
+                  <div className="p-4 sm:p-5 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-900">
                         1. Option 1st Candle (09:15) Low SL
@@ -2625,12 +2938,12 @@ export function EntryExitView({
                         placeholder={
                           activeOptChart ? activeOptChart.firstCandleLow.toFixed(2) : 'Enter actual'
                         }
-                        className="px-2.5 py-1 text-xs font-mono border border-slate-300 rounded bg-white w-28 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                        className="px-2.5 py-2 min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 rounded bg-white w-28 focus:outline-none focus:ring-2 focus:ring-blue-600"
                       />
                     </div>
                   </div>
 
-                  <div className="p-5 space-y-1.5">
+                  <div className="p-4 sm:p-5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-900">
                         2. Spot 1-Hour Close SL

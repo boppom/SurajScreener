@@ -14,6 +14,8 @@ interface IntradayVwapChartProps {
   bars: IntradayBar[];
   pivots?: FibonacciPivots;
   markers?: ChartLevelMarker[];
+  optionMode?: boolean;
+  isBearishSpot?: boolean;
 }
 
 export function IntradayVwapChart({
@@ -22,6 +24,8 @@ export function IntradayVwapChart({
   bars,
   pivots,
   markers,
+  optionMode = false,
+  isBearishSpot = false,
 }: IntradayVwapChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -34,11 +38,11 @@ export function IntradayVwapChart({
   }
 
   const width = 780;
-  const height = 330;
+  const height = 340;
   const padLeft = 62;
-  const padRight = 84;
-  const padTop = 28;
-  const padBottom = 32;
+  const padRight = 92;
+  const padTop = 30;
+  const padBottom = 34;
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
 
@@ -63,8 +67,8 @@ export function IntradayVwapChart({
   const rawMin = Math.min(...allVals);
   const rawMax = Math.max(...allVals);
   const span = rawMax - rawMin || 1;
-  const yMin = rawMin - span * 0.07;
-  const yMax = rawMax + span * 0.07;
+  const yMin = rawMin - span * 0.08;
+  const yMax = rawMax + span * 0.08;
 
   const xForIndex = (i: number) =>
     padLeft + ((i + 0.5) / Math.max(1, bars.length)) * plotW;
@@ -72,26 +76,28 @@ export function IntradayVwapChart({
   const yForPrice = (p: number) =>
     padTop + ((yMax - p) / (yMax - yMin)) * plotH;
 
-  const vwapPath = bars
-    .map((b, i) => `${i === 0 ? 'M' : 'L'} ${xForIndex(i).toFixed(1)} ${yForPrice(b.vwap).toFixed(1)}`)
-    .join(' ');
+  const meets45 = (deg: number) =>
+    optionMode || !isBearishSpot ? deg >= 45 : deg <= -45;
 
-  const candleW = Math.max(16, Math.min(38, plotW / bars.length - 14));
+  const candleW = Math.max(18, Math.min(38, plotW / bars.length - 14));
   const priceTicks = [yMax, (yMax + yMin) / 2, yMin];
 
   const idx1015 = bars.findIndex((b) => b.hhmm === '10:15');
   const activeBar = hoverIdx !== null && bars[hoverIdx] ? bars[hoverIdx] : bars[bars.length - 1];
   const bar1015 = idx1015 >= 0 ? bars[idx1015] : bars[bars.length - 1];
+  const activeAngle = activeBar.vwapAngleDeg ?? 0;
+  const activeAngleOk = meets45(activeAngle);
+  const bar1015Ok = meets45(bar1015.vwapAngleDeg ?? 0);
 
   return (
     <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-      <div className="flex flex-wrap items-start justify-between gap-4 px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-slate-900 break-words">{title}</h3>
           <p className="text-xs text-slate-600 mt-0.5">{subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums">
           <span className="text-slate-900">
             C: <span className="font-semibold">₹{activeBar.close.toFixed(2)}</span>
           </span>
@@ -100,152 +106,202 @@ export function IntradayVwapChart({
           </span>
           <span
             className={`font-semibold ${
-              Math.abs(bar1015.vwapAngleDeg ?? 0) >= 45 ? 'text-green-700' : 'text-slate-600'
+              activeAngleOk ? 'text-green-700' : 'text-amber-700'
             }`}
           >
-            10:15 Angle: {bar1015.vwapAngleDeg >= 0 ? '+' : ''}
-            {bar1015.vwapAngleDeg.toFixed(1)}°
+            {activeBar.hhmm} Angle: {activeAngle >= 0 ? '+' : ''}
+            {activeAngle.toFixed(1)}° {activeAngleOk ? '(≥45° MET)' : '(Needs 45°)'}
           </span>
+          {activeBar.hhmm !== bar1015.hhmm && (
+            <span
+              className={`font-semibold ${
+                bar1015Ok ? 'text-green-700' : 'text-slate-600'
+              }`}
+            >
+              10:15: {bar1015.vwapAngleDeg >= 0 ? '+' : ''}
+              {bar1015.vwapAngleDeg.toFixed(1)}°
+            </span>
+          )}
         </div>
       </div>
 
-      <div className="px-5 pb-4">
+      <div className="px-3 sm:px-5 pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            {hoverIdx !== null ? `Candle ${activeBar.hhmm}` : `Latest ${activeBar.hhmm}`}
+            {' · '}O ₹{activeBar.open.toFixed(2)}
+            {' · '}H ₹{activeBar.high.toFixed(2)}
+            {' · '}L ₹{activeBar.low.toFixed(2)}
+            {' · '}C ₹{activeBar.close.toFixed(2)}
+          </span>
+          <span className="text-slate-400 font-sans">
+            Tap or hover candle · Bright green VWAP = {isBearishSpot && !optionMode ? '≤ -45°' : '≥ +45°'} angle
+          </span>
+        </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 py-2 text-[11px] font-mono tabular-nums text-slate-500">
-        <span>
-          {hoverIdx !== null ? `Candle ${activeBar.hhmm}` : `Latest ${activeBar.hhmm}`}
-          {' · '}O ₹{activeBar.open.toFixed(2)}
-          {' · '}H ₹{activeBar.high.toFixed(2)}
-          {' · '}L ₹{activeBar.low.toFixed(2)}
-          {' · '}C ₹{activeBar.close.toFixed(2)}
-        </span>
-        <span className="text-slate-400">Hover candle to inspect OHLC</span>
-      </div>
+        <div className="w-full overflow-x-auto -mx-1 px-1">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            className="w-full min-w-[580px] h-auto block select-none"
+            role="img"
+            aria-label={title}
+            onMouseLeave={() => setHoverIdx(null)}
+          >
+            {priceTicks.map((tick, idx) => {
+              const y = yForPrice(tick);
+              return (
+                <g key={idx}>
+                  <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#F1F5F9" />
+                  <text
+                    x={padLeft - 8}
+                    y={y + 3}
+                    textAnchor="end"
+                    className="fill-slate-500 text-[10px] font-mono tabular-nums"
+                  >
+                    {tick.toFixed(2)}
+                  </text>
+                </g>
+              );
+            })}
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-auto block select-none"
-        role="img"
-        aria-label={title}
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        {priceTicks.map((tick, idx) => {
-          const y = yForPrice(tick);
-          return (
-            <g key={idx}>
-              <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#F1F5F9" />
-              <text
-                x={padLeft - 8}
-                y={y + 3}
-                textAnchor="end"
-                className="fill-slate-500 text-[10px] font-mono tabular-nums"
-              >
-                {tick.toFixed(2)}
-              </text>
-            </g>
-          );
-        })}
-
-        {idx1015 >= 0 && (
-          <g>
-            <rect
-              x={xForIndex(idx1015) - candleW * 0.85}
-              y={padTop}
-              width={candleW * 1.7}
-              height={plotH}
-              fill="#DBEAFE"
-              opacity="0.45"
-            />
-            <text
-              x={xForIndex(idx1015)}
-              y={padTop - 8}
-              textAnchor="middle"
-              className="fill-blue-700 text-[10px] font-mono font-semibold"
-            >
-              10:15 1H
-            </text>
-          </g>
-        )}
-
-        {activeMarkers.map((p) => {
-          const y = yForPrice(p.price);
-          return (
-            <g key={`${p.label}-${p.price}`}>
-              <line
-                x1={padLeft}
-                x2={width - padRight}
-                y1={y}
-                y2={y}
-                stroke={p.color}
-                strokeWidth="1.4"
-                strokeDasharray={p.dashed === false ? undefined : '4 3'}
-              />
-              <text
-                x={width - padRight + 6}
-                y={y + 3}
-                className="text-[10px] font-mono tabular-nums font-semibold"
-                fill={p.color}
-              >
-                {p.label} {p.price.toFixed(1)}
-              </text>
-            </g>
-          );
-        })}
-
-        {bars.map((b, i) => {
-          const cx = xForIndex(i);
-          const yHigh = yForPrice(b.high);
-          const yLow = yForPrice(b.low);
-          const yOpen = yForPrice(b.open);
-          const yClose = yForPrice(b.close);
-          const isUp = b.close >= b.open;
-          const bodyTop = Math.min(yOpen, yClose);
-          const bodyH = Math.max(2.5, Math.abs(yClose - yOpen));
-          const color = isUp ? '#16A34A' : '#DC2626';
-          const colW = plotW / bars.length;
-
-          return (
-            <g
-              key={b.ts}
-              onMouseEnter={() => setHoverIdx(i)}
-              className="cursor-crosshair"
-            >
-              {hoverIdx === i && (
+            {idx1015 >= 0 && (
+              <g>
                 <rect
-                  x={cx - colW / 2}
+                  x={xForIndex(idx1015) - candleW * 0.85}
                   y={padTop}
-                  width={colW}
+                  width={candleW * 1.7}
                   height={plotH}
-                  fill="#0F172A"
-                  opacity="0.04"
+                  fill="#DBEAFE"
+                  opacity="0.45"
                 />
-              )}
-              <line x1={cx} x2={cx} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.7" />
-              <rect
-                x={cx - candleW / 2}
-                y={bodyTop}
-                width={candleW}
-                height={bodyH}
-                rx="1.5"
-                fill={color}
-                opacity="0.9"
-              />
-              <text
-                x={cx}
-                y={height - 10}
-                textAnchor="middle"
-                className={`text-[10px] font-mono ${
-                  b.hhmm === '10:15' ? 'fill-blue-700 font-semibold' : 'fill-slate-500'
-                }`}
-              >
-                {b.hhmm}
-              </text>
-            </g>
-          );
-        })}
+                <text
+                  x={xForIndex(idx1015)}
+                  y={padTop - 10}
+                  textAnchor="middle"
+                  className="fill-blue-700 text-[10px] font-mono font-semibold"
+                >
+                  10:15 1H
+                </text>
+              </g>
+            )}
 
-        <path d={vwapPath} fill="none" stroke="#2563EB" strokeWidth="2.3" />
-      </svg>
+            {activeMarkers.map((p) => {
+              const y = yForPrice(p.price);
+              return (
+                <g key={`${p.label}-${p.price}`}>
+                  <line
+                    x1={padLeft}
+                    x2={width - padRight}
+                    y1={y}
+                    y2={y}
+                    stroke={p.color}
+                    strokeWidth="1.4"
+                    strokeDasharray={p.dashed === false ? undefined : '4 3'}
+                  />
+                  <text
+                    x={width - padRight + 6}
+                    y={y + 3}
+                    className="text-[10px] font-mono tabular-nums font-semibold"
+                    fill={p.color}
+                  >
+                    {p.label} {p.price.toFixed(1)}
+                  </text>
+                </g>
+              );
+            })}
+
+            {bars.map((b, i) => {
+              const cx = xForIndex(i);
+              const yHigh = yForPrice(b.high);
+              const yLow = yForPrice(b.low);
+              const yOpen = yForPrice(b.open);
+              const yClose = yForPrice(b.close);
+              const isUp = b.close >= b.open;
+              const bodyTop = Math.min(yOpen, yClose);
+              const bodyH = Math.max(2.5, Math.abs(yClose - yOpen));
+              const color = isUp ? '#16A34A' : '#DC2626';
+              const colW = plotW / bars.length;
+
+              return (
+                <g
+                  key={b.ts}
+                  onMouseEnter={() => setHoverIdx(i)}
+                  onClick={() => setHoverIdx((prev) => (prev === i ? null : i))}
+                  className="cursor-pointer"
+                >
+                  <rect
+                    x={cx - colW / 2}
+                    y={padTop}
+                    width={colW}
+                    height={plotH}
+                    fill={hoverIdx === i ? '#0F172A' : 'transparent'}
+                    opacity={hoverIdx === i ? 0.05 : 1}
+                  />
+                  <line x1={cx} x2={cx} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.7" />
+                  <rect
+                    x={cx - candleW / 2}
+                    y={bodyTop}
+                    width={candleW}
+                    height={bodyH}
+                    rx="1.5"
+                    fill={color}
+                    opacity="0.9"
+                  />
+                  <text
+                    x={cx}
+                    y={height - 10}
+                    textAnchor="middle"
+                    className={`text-[10px] font-mono ${
+                      b.hhmm === '10:15' ? 'fill-blue-700 font-semibold' : 'fill-slate-500'
+                    }`}
+                  >
+                    {b.hhmm}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* VWAP segments: bright emerald when >=45 deg angle met, blue otherwise */}
+            {bars.map((b, i) => {
+              if (i === 0) return null;
+              const prev = bars[i - 1];
+              const slope45 = meets45(b.vwapAngleDeg ?? 0);
+              return (
+                <line
+                  key={`vwap-seg-${b.ts}`}
+                  x1={xForIndex(i - 1)}
+                  y1={yForPrice(prev.vwap)}
+                  x2={xForIndex(i)}
+                  y2={yForPrice(b.vwap)}
+                  stroke={slope45 ? '#16A34A' : '#2563EB'}
+                  strokeWidth={slope45 ? '3.2' : '2.3'}
+                  strokeLinecap="round"
+                />
+              );
+            })}
+
+            {/* 45° VWAP Node Highlights */}
+            {bars.map((b, i) => {
+              if (i === 0 || !meets45(b.vwapAngleDeg ?? 0)) return null;
+              const cx = xForIndex(i);
+              const cy = yForPrice(b.vwap);
+              return (
+                <g key={`vwap-node-${b.ts}`}>
+                  <circle cx={cx} cy={cy} r="4" fill="#16A34A" stroke="#FFFFFF" strokeWidth="1.5" />
+                  <text
+                    x={cx}
+                    y={Math.max(padTop + 10, cy - 8)}
+                    textAnchor="middle"
+                    className="fill-green-700 text-[9px] font-mono font-bold"
+                  >
+                    {b.vwapAngleDeg >= 0 ? '+' : ''}
+                    {b.vwapAngleDeg.toFixed(0)}°
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       </div>
     </div>
   );

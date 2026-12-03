@@ -179,8 +179,56 @@ export function sendDesktopAlertNotification(
 const SEEN_ALERTS_STORAGE_KEY = 'nse_scanner_seen_alerts_v1';
 const memorySeenAlerts = new Set<string>();
 
+export function getIstNowParts(): {
+  dateStr: string;
+  minutesOfDay: number;
+  hhmm: string;
+} {
+  const now = new Date();
+  const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
+  const yyyy = ist.getFullYear();
+  const mm = String(ist.getMonth() + 1).padStart(2, '0');
+  const dd = String(ist.getDate()).padStart(2, '0');
+  const hh = ist.getHours();
+  const min = ist.getMinutes();
+  return {
+    dateStr: `${yyyy}-${mm}-${dd}`,
+    minutesOfDay: hh * 60 + min,
+    hhmm: `${String(hh).padStart(2, '0')}:${String(min).padStart(2, '0')}`,
+  };
+}
+
+/**
+ * Bearish Futures alerts only fire for current crosses within `maxAgeMinutes` (default 60 min).
+ * Any cross from earlier in the morning (> 1 hour ago) or a previous session is suppressed.
+ */
+export function isBearishCrossCurrent(
+  crossTime: string | null | undefined,
+  sessionDate?: string | null,
+  marketStatus?: 'LIVE' | 'CLOSED' | string,
+  maxAgeMinutes = 60
+): boolean {
+  if (!crossTime) return false;
+  const match = String(crossTime).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return false;
+  const crossH = Number(match[1]);
+  const crossM = Number(match[2]);
+  if (!Number.isFinite(crossH) || !Number.isFinite(crossM)) return false;
+
+  const ist = getIstNowParts();
+  if (sessionDate && sessionDate.slice(0, 10) !== ist.dateStr) {
+    return false;
+  }
+  if (marketStatus === 'CLOSED' && ist.minutesOfDay > 15 * 60 + 30 + maxAgeMinutes) {
+    return false;
+  }
+  const crossMinutes = crossH * 60 + crossM;
+  const ageMinutes = ist.minutesOfDay - crossMinutes;
+  return ageMinutes >= -2 && ageMinutes <= maxAgeMinutes;
+}
+
 function getTodayDateKey(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getIstNowParts().dateStr;
 }
 
 function loadSeenAlertsSet(): Set<string> {

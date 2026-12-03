@@ -134,6 +134,36 @@ async function startServer() {
     res.json({ ok: true, engine: 'python/scanner.py' });
   });
 
+  let sectorsCache: { ts: number; data: unknown } | null = null;
+  let sectorsInFlight: Promise<unknown> | null = null;
+
+  app.get('/api/sectors', async (req: Request, res: Response) => {
+    try {
+      const force = req.query.force === 'true';
+      if (!force && sectorsCache && Date.now() - sectorsCache.ts < 30000) {
+        res.json(sectorsCache.data);
+        return;
+      }
+      if (!force && sectorsInFlight) {
+        const data = await sectorsInFlight;
+        res.json(data);
+        return;
+      }
+      const promise = runPythonCommand(['--sectors']);
+      sectorsInFlight = promise;
+      try {
+        const result = await promise;
+        sectorsCache = { ts: Date.now(), data: result };
+        res.json(result);
+      } finally {
+        sectorsInFlight = null;
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Sector rankings fetch failed';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.post('/api/scan', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as ScanRequestBody;

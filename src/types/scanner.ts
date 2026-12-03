@@ -219,6 +219,13 @@ export interface OptionContractChart {
   triggerSource?: string | null;
   angle1015Deg: number;
   angleCurrentDeg: number;
+  bestPostAngleDeg?: number;
+  vwapAngle45Passed?: boolean;
+  distanceFromVwapPct?: number;
+  onVwapNow?: boolean;
+  priceAboveVwap?: boolean;
+  slIntact?: boolean;
+  optionBuyReady?: boolean;
   bars: IntradayBar[];
 }
 
@@ -226,6 +233,7 @@ export interface IntradaySetupResponse {
   symbol: string;
   displaySymbol: string;
   sector: string;
+  optionsAvailable?: boolean;
   mode: ScanMode;
   signalSlot?: string;
   nextWaitSlot?: string | null;
@@ -381,6 +389,7 @@ export interface StockEntryAlertCard {
   displaySymbol: string;
   sector?: string;
   sectorConfirmation?: SectorConfirmation;
+  optionsAvailable?: boolean;
   mode: ScanMode;
   sourceScanner?: SourceScannerId;
   sourceLabel?: string;
@@ -420,6 +429,13 @@ export interface StockEntryAlertCard {
   touchedCurrentVwap: boolean;
   anglePassed: boolean;
   vwapAngleDeg: number;
+  optionAnglePassed?: boolean;
+  optionAngleDeg?: number;
+  optionAngle1015Deg?: number;
+  optionBestAngleDeg?: number;
+  distanceFromVwapPct?: number;
+  onVwapNow?: boolean;
+  optionBuyReady?: boolean;
   entryPremium: number;
   entryRule?: string;
   currentPremium: number;

@@ -16,6 +16,7 @@ import type {
 import { CopySymbolButton } from './CopySymbolButton';
 import { SectorPanel } from './SectorPanel';
 import { getPercentHeatmapClasses } from '../utils/heatmap';
+import { isBearishCrossCurrent } from '../utils/soundAlerts';
 
 interface BearishFuturesViewProps {
   externalScanTick?: number;
@@ -53,17 +54,30 @@ function isBfEntryReady(stock: BearishFuturesMatch): boolean {
   return Boolean(stock.first1hLowBroken || stock.optFirst1hHighBroken || stock.entryReady);
 }
 
-function formatBfTriggerBadge(stock: BearishFuturesMatch): string {
+function formatBfTriggerBadge(
+  stock: BearishFuturesMatch,
+  fallbackDate?: string,
+  marketStatus?: 'LIVE' | 'CLOSED'
+): string {
   const spotOk = Boolean(stock.first1hLowBroken);
   const optOk = Boolean(stock.optFirst1hHighBroken);
+  const crossTime =
+    stock.entryTriggeredAt ?? stock.first1hLowBrokenAt ?? stock.optFirst1hHighBrokenAt;
+  const isCur = isBearishCrossCurrent(
+    crossTime,
+    stock.sessionDate ?? fallbackDate,
+    marketStatus,
+    60
+  );
+  const tag = isCur ? 'Current' : 'Earlier (>1h · No Alert)';
   if (spotOk && optOk) {
-    return `Ready ${stock.entryTriggeredAt ?? stock.first1hLowBrokenAt ?? '—'} IST · Spot 1H Low & Opt 1H High`;
+    return `${tag} · ${crossTime ?? '—'} IST · Spot 1H Low & Opt 1H High`;
   }
   if (spotOk) {
-    return `Ready ${stock.first1hLowBrokenAt ?? '—'} IST · Spot 1H Low < ₹${(stock.first1hLow ?? 0).toFixed(2)}`;
+    return `${tag} · ${stock.first1hLowBrokenAt ?? '—'} IST · Spot 1H Low < ₹${(stock.first1hLow ?? 0).toFixed(2)}`;
   }
   if (optOk) {
-    return `Ready ${stock.optFirst1hHighBrokenAt ?? '—'} IST · Opt 1H High Crossed`;
+    return `${tag} · ${stock.optFirst1hHighBrokenAt ?? '—'} IST · Opt 1H High Crossed`;
   }
   return `Waiting Cross · Spot 1H Low ₹${(stock.first1hLow ?? 0).toFixed(2)}`;
 }
@@ -236,7 +250,7 @@ export function BearishFuturesView({
       r.spotLowBrokenAt,
       r.first1hLow?.toFixed(2) ?? '',
       r.optFirst1hHigh?.toFixed(2) ?? '',
-      isBfEntryReady(r) ? formatBfTriggerBadge(r) : 'Scanner Only',
+      isBfEntryReady(r) ? formatBfTriggerBadge(r, data?.lastTradingDate, data?.marketStatus) : 'Scanner Only',
       r.dailyEma4.toFixed(2),
       r.dailyEma7.toFixed(2),
       r.weeklyEma4.toFixed(2),
@@ -673,7 +687,7 @@ export function BearishFuturesView({
                                   ready ? 'font-semibold text-red-700' : 'text-slate-500'
                                 }`}
                               >
-                                {formatBfTriggerBadge(stock)}
+                                {formatBfTriggerBadge(stock, data.lastTradingDate, data.marketStatus)}
                               </div>
                             </div>
                             <span
@@ -798,20 +812,32 @@ export function BearishFuturesView({
                               </td>
 
                               <td className="py-2.5 px-3.5 align-middle font-mono tabular-nums whitespace-nowrap">
-                                {ready ? (
-                                  <div>
-                                    <div className="font-semibold text-red-700">
-                                      Ready · {stock.entryTriggeredAt ?? stock.first1hLowBrokenAt ?? stock.optFirst1hHighBrokenAt ?? 'Intraday'} IST
+                                {ready ? (() => {
+                                  const cTime =
+                                    stock.entryTriggeredAt ??
+                                    stock.first1hLowBrokenAt ??
+                                    stock.optFirst1hHighBrokenAt;
+                                  const isCur = isBearishCrossCurrent(
+                                    cTime,
+                                    stock.sessionDate ?? data.lastTradingDate,
+                                    data.marketStatus,
+                                    60
+                                  );
+                                  return (
+                                    <div>
+                                      <div className={`font-semibold ${isCur ? 'text-red-700' : 'text-slate-600'}`}>
+                                        {isCur ? 'Current Alert' : 'Earlier (>1h)'} · {cTime ?? 'Intraday'} IST
+                                      </div>
+                                      <div className="text-[11px] text-slate-600">
+                                        {stock.first1hLowBroken && stock.optFirst1hHighBroken
+                                          ? `Spot 1H Low < ₹${(stock.first1hLow ?? 0).toFixed(2)} & Opt 1H High`
+                                          : stock.first1hLowBroken
+                                          ? `Spot 1H Low < ₹${(stock.first1hLow ?? 0).toFixed(2)}`
+                                          : `Opt 1H High > ₹${(stock.optFirst1hHigh ?? 0).toFixed(2)}`}
+                                      </div>
                                     </div>
-                                    <div className="text-[11px] text-slate-600">
-                                      {stock.first1hLowBroken && stock.optFirst1hHighBroken
-                                        ? `Spot 1H Low < ₹${(stock.first1hLow ?? 0).toFixed(2)} & Opt 1H High`
-                                        : stock.first1hLowBroken
-                                        ? `Spot 1H Low < ₹${(stock.first1hLow ?? 0).toFixed(2)}`
-                                        : `Opt 1H High > ₹${(stock.optFirst1hHigh ?? 0).toFixed(2)}`}
-                                    </div>
-                                  </div>
-                                ) : (
+                                  );
+                                })() : (
                                   <div>
                                     <div className="font-medium text-slate-600">
                                       Waiting 1H Cross

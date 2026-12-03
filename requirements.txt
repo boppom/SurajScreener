@@ -1,0 +1,2 @@
+# Vercel Python Serverless API uses Python standard library only.
+# Streamlit/Pandas requirements for optional Streamlit Cloud live in python/requirements.txt.

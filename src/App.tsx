@@ -24,6 +24,7 @@ import {
   bindAudioUnlockListeners,
   getNotificationPermissionState,
   hasAlertBeenReceived,
+  isBearishCrossCurrent,
   markAlertsReceived,
   playOptionVwapTouchChime,
   playScanMatchChime,
@@ -472,6 +473,16 @@ export default function App() {
       const sessionDay = bfPayload.lastTradingDate || new Date().toISOString().slice(0, 10);
       const ready = bfPayload.results
         .filter((r) => Boolean(r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady))
+        .filter((r) => {
+          const crossTime =
+            r.entryTriggeredAt || r.first1hLowBrokenAt || r.optFirst1hHighBrokenAt;
+          return isBearishCrossCurrent(
+            crossTime,
+            r.sessionDate || sessionDay,
+            bfPayload.marketStatus,
+            60
+          );
+        })
         .sort((a, b) => {
           const tA = a.entryTriggeredAt || a.first1hLowBrokenAt || a.optFirst1hHighBrokenAt || '99:99';
           const tB = b.entryTriggeredAt || b.first1hLowBrokenAt || b.optFirst1hHighBrokenAt || '99:99';
@@ -1047,7 +1058,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
       <header className="bg-white border-b border-slate-300/90 sticky top-0 z-20 shadow-xs">
-        <div className="max-w-[1440px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
           <a
             href="#top"
             onClick={(e) => {
@@ -1060,7 +1071,7 @@ export default function App() {
                   : 'scanner'
               );
             }}
-            className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            className="text-sm sm:text-base font-bold tracking-tight text-slate-900 whitespace-nowrap truncate"
           >
             {activeTab === 'swing'
               ? 'NSE Cash Swing Screener'
@@ -1109,20 +1120,20 @@ export default function App() {
                 type="button"
                 onClick={() => setSwingScanTick((t) => t + 1)}
                 disabled={swingLoading}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {swingLoading ? 'Scanning Cash Stocks...' : 'Scan Cash Stocks'}
+                {swingLoading ? 'Scanning...' : 'Scan Cash'}
               </button>
             ) : activeTab === 'bearish_futures' ? (
               <button
                 type="button"
                 onClick={() => setBearishFuturesScanTick((t) => t + 1)}
                 disabled={bearishFuturesLoading}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {bearishFuturesLoading ? 'Scanning Futures...' : 'Scan Bearish Futures'}
+                {bearishFuturesLoading ? 'Scanning...' : 'Scan Bearish'}
               </button>
             ) : (
               <button
@@ -1132,23 +1143,23 @@ export default function App() {
                   void executeScan();
                 }}
                 disabled={isScanning || enabledCount === 0}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {isScanning ? 'Scanning Stocks...' : 'Run Scanner'}
+                {isScanning ? 'Scanning...' : 'Run Scanner'}
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <div className="md:hidden bg-white border-b border-slate-200 px-4 py-2 flex items-center gap-4 overflow-x-auto text-xs font-medium">
+      <div className="md:hidden bg-white border-b border-slate-200 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs font-medium">
         {(
           [
             ['scanner', 'F&O Scanner'],
             ['entry_exit', 'Entry & Exit'],
-            ['swing', 'Swing Screener'],
-            ['bearish_futures', 'Bearish Futures'],
+            ['swing', 'Swing'],
+            ['bearish_futures', 'Bearish Fut'],
             ['backtest', 'Backtest'],
             ['journal', 'Journal'],
             ['rules', 'Rules'],
@@ -1165,8 +1176,10 @@ export default function App() {
               }
               setActiveTab(tabId);
             }}
-            className={`py-1 whitespace-nowrap shrink-0 ${
-              activeTab === tabId ? 'text-slate-900 font-semibold' : 'text-slate-500'
+            className={`px-2.5 py-2 min-h-[40px] rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === tabId
+                ? 'bg-slate-900 text-white font-semibold'
+                : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
             {label}
@@ -1174,7 +1187,7 @@ export default function App() {
         ))}
       </div>
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
         {activeTab === 'scanner' && (
           <div className="grid grid-cols-1 lg:grid-cols-[268px_1fr] gap-6 items-start">
             <aside className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
@@ -1602,20 +1615,20 @@ export default function App() {
 
                   <div className="grid grid-cols-1 xl:grid-cols-[1fr_272px] gap-5 items-start">
                     <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden min-w-0">
-                      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <div className="relative">
+                      <div className="px-3.5 sm:px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                          <div className="relative flex-1 sm:flex-none">
                             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
                               type="text"
                               value={searchQuery}
                               onChange={(e) => setSearchQuery(e.target.value)}
                               placeholder="Search matched symbol"
-                              className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 w-48"
+                              className="pl-8 pr-3 py-2 min-h-[40px] text-sm sm:text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 w-full sm:w-48"
                             />
                           </div>
 
-                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer min-h-[36px]">
                             <input
                               type="checkbox"
                               checked={onlySectorConfirmed}
@@ -1634,7 +1647,7 @@ export default function App() {
                           type="button"
                           onClick={handleExportCsv}
                           disabled={filteredResults.length === 0}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Export CSV
@@ -1673,7 +1686,64 @@ export default function App() {
                           </div>
                         </div>
                       ) : (
-                        <div className="overflow-x-auto">
+                        <>
+                        {/* Mobile F&O Scanner Cards */}
+                        <div className="md:hidden divide-y divide-slate-200">
+                          {filteredResults.map((stock) => {
+                            const sc = stock.sectorConfirmation;
+                            return (
+                              <div
+                                key={`m-${stock.symbol}`}
+                                onClick={() => openStockInspector(stock)}
+                                className="p-3.5 space-y-2 bg-white hover:bg-slate-50 cursor-pointer transition-colors"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-sm font-bold text-slate-900">
+                                        {stock.displaySymbol}
+                                      </span>
+                                      <CopySymbolButton text={stock.displaySymbol} stopPropagation />
+                                      <span
+                                        className={`text-[11px] font-bold ${
+                                          sc?.confirmed
+                                            ? stock.mode === 'bullish'
+                                              ? 'text-green-700'
+                                              : 'text-red-700'
+                                            : 'text-slate-600'
+                                        }`}
+                                      >
+                                        {sc?.confirmed ? sc.label : sc?.indexName ?? stock.sector}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] font-mono tabular-nums text-slate-600 mt-0.5">
+                                      ₹{stock.lastPrice.toFixed(2)} · D RSI {stock.daily.rsi.toFixed(1)} · 1H RSI {stock.hourly.rsi.toFixed(1)}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-xs font-mono tabular-nums font-bold shrink-0 ${getPercentHeatmapClasses(
+                                      stock.changePct
+                                    )}`}
+                                  >
+                                    {stock.changePct >= 0 ? '+' : ''}
+                                    {stock.changePct.toFixed(2)}%
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between text-xs">
+                                  <span className="font-mono text-slate-500">
+                                    {stock.passedRulesCount}/{stock.totalEnabledRules} rules · {stock.entryPlan?.recommendedContract ?? ''}
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5 font-semibold text-blue-600">
+                                    Entry &amp; Exit
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="hidden md:block overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
                               <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
@@ -1834,6 +1904,7 @@ export default function App() {
                             </tbody>
                           </table>
                         </div>
+                        </>
                       )}
                     </div>
 
