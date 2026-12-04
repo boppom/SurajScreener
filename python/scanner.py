@@ -690,6 +690,36 @@ def fetch_groww_spot_quote(
         return None
 
 
+def _convert_groww_cumulative_volumes(bars: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Groww charting endpoints (CASH and FNO, 60m and 5m) report cumulative
+    intraday session volume in candle[5] rather than per-candle volume.
+    Convert cumulative-per-day values into per-candle volume deltas so VWAP
+    and bar-merge sums do not heavily overweight later candles.
+    """
+    if not bars:
+        return bars
+    ordered = sorted(bars, key=lambda b: int(b.get("ts") or 0))
+    prev_date: Optional[str] = None
+    prev_cum = 0
+    out: List[Dict[str, Any]] = []
+    for b in ordered:
+        nb = dict(b)
+        cur_date = str(nb.get("date") or "")
+        if cur_date != prev_date:
+            prev_cum = 0
+            prev_date = cur_date
+        cum_vol = max(0, int(nb.get("volume") or 0))
+        if cum_vol >= prev_cum:
+            delta_vol = cum_vol - prev_cum
+        else:
+            delta_vol = cum_vol
+        prev_cum = cum_vol
+        nb["volume"] = delta_vol
+        out.append(nb)
+    return out
+
+
 def fetch_groww_cash_hourly(
     symbol: str,
     use_cache: bool = True,
@@ -699,7 +729,7 @@ def fetch_groww_cash_hourly(
     Real NSE 1-hour cash/index candles from Groww charting service.
     """
     base = _groww_base_symbol(symbol)
-    cache_key = hashlib.md5(f"groww_cash_1h|{base}|v1".encode()).hexdigest()
+    cache_key = hashlib.md5(f"groww_cash_1h|{base}|v2".encode()).hexdigest()
     if use_cache:
         cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
         if cached is not None:
@@ -740,7 +770,7 @@ def fetch_groww_cash_hourly(
         )
     if not bars:
         return None
-    bars = normalize_nse_hourly_bars(bars)
+    bars = normalize_nse_hourly_bars(_convert_groww_cumulative_volumes(bars))
     _write_cache(cache_key, bars)
     return bars
 
@@ -754,7 +784,7 @@ def fetch_groww_cash_5m(
     Real NSE 5-minute cash/index candles from Groww charting service for exact HH:MM trigger timestamps.
     """
     base = _groww_base_symbol(symbol)
-    cache_key = hashlib.md5(f"groww_cash_5m|{base}|v1".encode()).hexdigest()
+    cache_key = hashlib.md5(f"groww_cash_5m|{base}|v2".encode()).hexdigest()
     if use_cache:
         cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
         if cached is not None:
@@ -781,8 +811,6 @@ def fetch_groww_cash_5m(
             continue
         dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
         hhmm = dt_ist.strftime("%H:%M")
-        if hhmm < "09:15" or hhmm > "15:30":
-            continue
         bars.append(
             {
                 "ts": int(ts),
@@ -796,6 +824,7 @@ def fetch_groww_cash_5m(
                 "volume": int(vol or 0),
             }
         )
+    bars = [b for b in _convert_groww_cumulative_volumes(bars) if "09:15" <= b["hhmm"] <= "15:30"]
     if not bars:
         return None
     _write_cache(cache_key, bars)
@@ -916,7 +945,7 @@ def fetch_groww_option_hourly(
     use_cache: bool = True,
     ttl_seconds: int = 22,
 ) -> Optional[List[Dict[str, Any]]]:
-    cache_key = hashlib.md5(f"groww_opt_1h|{contract_id}|v1".encode()).hexdigest()
+    cache_key = hashlib.md5(f"groww_opt_1h|{contract_id}|v2".encode()).hexdigest()
     if use_cache:
         cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
         if cached is not None:
@@ -957,7 +986,7 @@ def fetch_groww_option_hourly(
         )
     if not bars:
         return None
-    bars = normalize_nse_hourly_bars(bars)
+    bars = normalize_nse_hourly_bars(_convert_groww_cumulative_volumes(bars))
     _write_cache(cache_key, bars)
     return bars
 
@@ -970,7 +999,7 @@ def fetch_groww_option_5m(
     """
     Real NSE 5-minute option candles from Groww charting service for exact HH:MM trigger timestamps.
     """
-    cache_key = hashlib.md5(f"groww_opt_5m|{contract_id}|v1".encode()).hexdigest()
+    cache_key = hashlib.md5(f"groww_opt_5m|{contract_id}|v2".encode()).hexdigest()
     if use_cache:
         cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
         if cached is not None:
@@ -997,8 +1026,6 @@ def fetch_groww_option_5m(
             continue
         dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
         hhmm = dt_ist.strftime("%H:%M")
-        if hhmm < "09:15" or hhmm > "15:30":
-            continue
         bars.append(
             {
                 "ts": int(ts),
@@ -1012,6 +1039,7 @@ def fetch_groww_option_5m(
                 "volume": int(vol or 0),
             }
         )
+    bars = [b for b in _convert_groww_cumulative_volumes(bars) if "09:15" <= b["hhmm"] <= "15:30"]
     if not bars:
         return None
     _write_cache(cache_key, bars)
@@ -1204,8 +1232,7 @@ def compute_vwap_with_angle(
     session_hourly: List[Dict[str, Any]],
     norm_pct: float = VWAP_ANGLE_NORM_PCT,
 ) -> List[Dict[str, Any]]:
-    non_zero_vols = [b["volume"] for b in session_hourly if b.get("volume", 0) > 0]
-    fallback_vol = int(sum(non_zero_vols) / len(non_zero_vols)) if non_zero_vols else 1
+    has_real_volume = any(b.get("volume", 0) > 0 for b in session_hourly)
 
     cum_pv = 0.0
     cum_vol = 0.0
@@ -1214,10 +1241,10 @@ def compute_vwap_with_angle(
 
     for bar in session_hourly:
         tp = (bar["high"] + bar["low"] + bar["close"]) / 3.0
-        vol = bar["volume"] if bar.get("volume", 0) > 0 else fallback_vol
+        vol = max(0, int(bar.get("volume") or 0)) if has_real_volume else 1
         cum_pv += tp * vol
         cum_vol += vol
-        vwap_val = round(cum_pv / cum_vol, 2)
+        vwap_val = round(cum_pv / cum_vol, 2) if cum_vol > 0 else round(tp, 2)
 
         if prev_vwap is not None and prev_vwap > 0:
             pct_slope = ((vwap_val - prev_vwap) / prev_vwap) * 100.0
@@ -1734,6 +1761,7 @@ def build_option_contract_chart(
 
     raw_opt_bars: List[Dict[str, Any]] = []
     real_prev_opt_daily: Optional[Dict[str, float]] = None
+    prev_session_opt_vwap: Optional[float] = None
     price_source = "BSM Model"
 
     if live_contract and live_contract.get("contractId"):
@@ -1754,6 +1782,9 @@ def build_option_contract_chart(
                         "low": min(float(b["low"]) for b in prev_day_bars),
                         "close": float(prev_day_bars[-1]["close"]),
                     }
+                    prev_day_vwap_bars = compute_vwap_with_angle(prev_day_bars, norm_pct=2.0)
+                    if prev_day_vwap_bars:
+                        prev_session_opt_vwap = float(prev_day_vwap_bars[-1]["vwap"])
             if sess_opt_bars:
                 live_ltp = float(live_contract.get("ltp") or 0.0)
                 if live_ltp > 0:
@@ -1800,6 +1831,16 @@ def build_option_contract_chart(
 
     sig_slot_norm, min_entry_hhmm, next_wait_slot = _resolve_signal_and_wait_slots(signal_slot)
     opt_vwap_bars = compute_vwap_with_angle(raw_opt_bars, norm_pct=2.0)
+    angle_0915_vs_prev: Optional[float] = None
+    if (
+        prev_session_opt_vwap
+        and prev_session_opt_vwap > 0
+        and opt_vwap_bars
+        and opt_vwap_bars[0].get("hhmm") == "09:15"
+    ):
+        pct_jump_0915 = ((float(opt_vwap_bars[0]["vwap"]) - prev_session_opt_vwap) / prev_session_opt_vwap) * 100.0
+        angle_0915_vs_prev = round(math.degrees(math.atan(pct_jump_0915 / 2.0)), 1)
+        opt_vwap_bars[0]["vwapAngleDeg"] = angle_0915_vs_prev
     first_bar = opt_vwap_bars[0]
     candle_1015 = next((b for b in opt_vwap_bars if b["hhmm"] == "10:15"), None)
     next_wait_bar = next((b for b in opt_vwap_bars if b["hhmm"] >= min_entry_hhmm), None)
@@ -1949,6 +1990,8 @@ def build_option_contract_chart(
 
     # Check Option VWAP OR Option Fib Support Pivot strictly in candles AFTER signal_slot (>= min_entry_hhmm)
     opt_5m_hit_records: List[Tuple[str, str]] = []
+    opt_5m_max_angle: float = 0.0
+    opt_5m_45_count: int = 0
     if fetch_5m and live_contract and live_contract.get("contractId") and next_wait_slot is not None:
         g_opt_5m = fetch_groww_option_5m(
             live_contract["contractId"],
@@ -1963,6 +2006,9 @@ def build_option_contract_chart(
             ]
             if sess_opt_5m:
                 opt_5m_vwap = compute_vwap_with_angle(sess_opt_5m, norm_pct=2.0)
+                opt_5m_angles = [float(b5.get("vwapAngleDeg") or 0.0) for b5 in opt_5m_vwap]
+                opt_5m_max_angle = round(max(opt_5m_angles, default=0.0), 1)
+                opt_5m_45_count = sum(1 for ang5 in opt_5m_angles if ang5 >= 45.0)
                 sup_px_val = float(support_pivot["price"])
                 for b5 in opt_5m_vwap:
                     if b5["hhmm"] < min_entry_hhmm:
@@ -2017,23 +2063,59 @@ def build_option_contract_chart(
         )
     )
     post_opt_bars = [b for b in opt_vwap_bars if b["hhmm"] >= min_entry_hhmm]
-    best_post_angle = round(
-        max((float(b.get("vwapAngleDeg") or 0.0) for b in (post_opt_bars or [last_bar])), default=float(last_bar.get("vwapAngleDeg") or 0.0)),
+    cur_1h_angle = float(last_bar.get("vwapAngleDeg") or 0.0)
+    ref_1h_angle = float(ref_bar.get("vwapAngleDeg") or 0.0)
+    best_post_1h_angle = round(
+        max((float(b.get("vwapAngleDeg") or 0.0) for b in (post_opt_bars or [last_bar])), default=cur_1h_angle),
         1,
     )
+    vwap_holding_uptrend = bool(
+        float(last_bar["vwap"]) >= float(first_bar["vwap"]) * 0.998
+        and ref_1h_angle >= 0.0
+        and cur_1h_angle >= -5.0
+    )
+    early_impulse_45 = bool(
+        angle_0915_vs_prev is not None
+        and angle_0915_vs_prev >= 45.0
+        and (opt_5m_45_count >= 2 or cur_1h_angle >= 0.0)
+    )
+    impulse_and_hold_passed = bool(
+        vwap_holding_uptrend
+        and (
+            early_impulse_45
+            or (
+                opt_5m_45_count >= 3
+                and opt_5m_max_angle >= 45.0
+                and (angle_0915_vs_prev is None or angle_0915_vs_prev >= 0.0)
+            )
+        )
+    )
     opt_angle_45_passed = bool(
-        float(last_bar.get("vwapAngleDeg") or 0.0) >= 45.0
-        or float(ref_bar.get("vwapAngleDeg") or 0.0) >= 45.0
-        or best_post_angle >= 45.0
+        cur_1h_angle >= 45.0
+        or ref_1h_angle >= 45.0
+        or best_post_1h_angle >= 45.0
+        or impulse_and_hold_passed
+    )
+    best_post_angle = round(
+        max(
+            best_post_1h_angle,
+            angle_0915_vs_prev if (impulse_and_hold_passed and angle_0915_vs_prev is not None) else -999.0,
+            opt_5m_max_angle if impulse_and_hold_passed else -999.0,
+        ),
+        1,
     )
     dist_from_vwap_pct = round(
         ((float(last_bar["close"]) - float(last_bar["vwap"])) / max(0.1, float(last_bar["vwap"]))) * 100.0,
         2,
     )
     on_vwap_now = bool(
-        _touches_level(last_bar, float(last_bar["vwap"]), 1.5)
-        or abs(dist_from_vwap_pct) <= 1.5
-        or (sup_px_val > 0 and _touches_level(last_bar, sup_px_val, 1.5))
+        next_wait_slot is not None
+        and last_bar["hhmm"] >= min_entry_hhmm
+        and (
+            _touches_level(last_bar, float(last_bar["vwap"]), 1.5)
+            or abs(dist_from_vwap_pct) <= 1.5
+            or (sup_px_val > 0 and _touches_level(last_bar, sup_px_val, 1.5))
+        )
     )
     sl_intact = bool(float(last_bar["close"]) > float(first_bar["low"]))
     option_buy_ready = bool(opt_angle_45_passed and (touched_current or on_vwap_now) and sl_intact)
@@ -2448,49 +2530,90 @@ def evaluate_rule_snapshot(
     }
 
 
-def evaluate_symbol(
+def _evaluate_symbol_impl(
     symbol: str,
     sector: str,
     mode: str,
     enabled_rules: Dict[str, bool],
     candle_slot: str = "latest",
     use_cache: bool = True,
-) -> Optional[Dict[str, Any]]:
+    collect_all_slots: bool = False,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     daily_bars = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
     hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
 
     if not daily_bars or len(daily_bars) < 22:
-        return None
+        return (None, None)
     if not hourly_bars or len(hourly_bars) < 22:
-        return None
+        return (None, None)
+
+    latest_date = hourly_bars[-1]["date"]
+    hourly_enriched_full = enrich_bars(hourly_bars, 20, 14)
+
+    def _build_daily_enriched(t_date: str) -> Optional[List[Dict[str, Any]]]:
+        s_daily = [dict(b) for b in daily_bars if b["date"] <= t_date]
+        if len(s_daily) < 22:
+            return None
+        if s_daily[-1]["date"] < t_date:
+            slot_bar = next((b for b in reversed(hourly_bars) if b["date"] == t_date), hourly_bars[-1])
+            s_daily.append({**slot_bar, "date": t_date})
+        return enrich_bars(s_daily, 20, 14)
+
+    daily_enriched_latest = _build_daily_enriched(latest_date)
+
+    all_slots_cand: Optional[Dict[str, Any]] = None
+    if collect_all_slots and daily_enriched_latest is not None:
+        matched_slots: List[str] = []
+        for s_slot in ("09:15", "10:15", "11:15", "12:15", "13:15", "14:15"):
+            s_idx = next(
+                (i for i, b in enumerate(hourly_bars) if b["date"] == latest_date and b["hhmm"] == s_slot),
+                None,
+            )
+            if s_idx is None or s_idx < 21:
+                continue
+            s_snap = evaluate_rule_snapshot(
+                daily_enriched_latest,
+                hourly_enriched_full[: s_idx + 1],
+                mode,
+                enabled_rules,
+            )
+            if s_snap and s_snap["allPassed"]:
+                matched_slots.append(s_slot)
+        if matched_slots:
+            all_slots_cand = {
+                "symbol": symbol,
+                "displaySymbol": display_name(symbol),
+                "sector": sector,
+                "mode": mode,
+                "signalSlot": matched_slots[0],
+                "matchedSlots": matched_slots,
+            }
 
     h_idx = len(hourly_bars) - 1
     if candle_slot != "latest":
-        latest_date = hourly_bars[-1]["date"]
         slot_idx = next(
             (i for i, b in enumerate(hourly_bars) if b["date"] == latest_date and b["hhmm"] == candle_slot),
             None,
         )
         if slot_idx is None or slot_idx < 21:
-            return None
+            return (None, all_slots_cand)
         h_idx = slot_idx
 
     sliced_hourly = hourly_bars[: h_idx + 1]
     target_date = sliced_hourly[-1]["date"]
-    sliced_daily = [dict(b) for b in daily_bars if b["date"] <= target_date]
-    if len(sliced_daily) < 22:
-        return None
-    # Match Chartink Daily + 1H evaluation: only synthesize today's Daily bar from live hourly close
-    # if Yahoo has not published today's 1D bar yet; keep the session's actual Daily Close intact.
-    if sliced_daily[-1]["date"] < target_date:
-        sliced_daily.append({**sliced_hourly[-1], "date": target_date})
+    daily_enriched = (
+        daily_enriched_latest
+        if target_date == latest_date
+        else _build_daily_enriched(target_date)
+    )
+    if not daily_enriched:
+        return (None, all_slots_cand)
 
-    daily_enriched = enrich_bars(sliced_daily, 20, 14)
-    hourly_enriched = enrich_bars(sliced_hourly, 20, 14)
+    hourly_enriched = hourly_enriched_full[: h_idx + 1]
 
     snap = evaluate_rule_snapshot(daily_enriched, hourly_enriched, mode, enabled_rules)
     if not snap or not snap["allPassed"]:
-        return None
+        return (None, all_slots_cand)
 
     d_last = daily_enriched[-1]
     d_prev = daily_enriched[-2]
@@ -2514,7 +2637,7 @@ def evaluate_symbol(
         prev_range=d_prev["high"] - d_prev["low"],
     )
 
-    return {
+    match_obj = {
         "symbol": symbol,
         "displaySymbol": display_name(symbol),
         "sector": sector,
@@ -2545,6 +2668,27 @@ def evaluate_symbol(
         "totalEnabledRules": snap["totalEnabled"],
         "allPassed": True,
     }
+    return (match_obj, all_slots_cand)
+
+
+def evaluate_symbol(
+    symbol: str,
+    sector: str,
+    mode: str,
+    enabled_rules: Dict[str, bool],
+    candle_slot: str = "latest",
+    use_cache: bool = True,
+) -> Optional[Dict[str, Any]]:
+    res, _ = _evaluate_symbol_impl(
+        symbol=symbol,
+        sector=sector,
+        mode=mode,
+        enabled_rules=enabled_rules,
+        candle_slot=candle_slot,
+        use_cache=use_cache,
+        collect_all_slots=False,
+    )
+    return res
 
 
 def _touches_level(bar: Dict[str, Any], level: float, tol_pct: float = 0.45) -> bool:
@@ -2721,11 +2865,11 @@ def evaluate_hourly_vwap_pivot(
     angle_passed = (angle_1015 >= 45.0) if is_bullish else (angle_1015 <= -45.0)
 
     if is_bullish:
-        sl_broken = spot_close < current_vwap or spot_close < nearest_pivot_val
         spot_sl_level = round(min(current_vwap, nearest_pivot_val), 2)
+        sl_broken = spot_close < spot_sl_level
     else:
-        sl_broken = spot_close > current_vwap or spot_close > nearest_pivot_val
         spot_sl_level = round(max(current_vwap, nearest_pivot_val), 2)
+        sl_broken = spot_close > spot_sl_level
 
     targets = entry_plan["targets"]
 
@@ -3370,6 +3514,7 @@ def run_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
 
     universe_label, targets = build_universe(universe_id, custom_symbols)
     matched_results: List[Dict[str, Any]] = []
+    all_hour_candidates: List[Dict[str, Any]] = []
 
     market_info = get_market_status(use_cache=use_cache)
     sector_summary = fetch_sector_rankings(candle_slot, use_cache=use_cache)
@@ -3377,17 +3522,22 @@ def run_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     max_workers = min(6, max(2, len(targets)))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         future_map = {
-            pool.submit(evaluate_symbol, sym, sec, mode, enabled_rules, candle_slot, use_cache): sym
+            pool.submit(_evaluate_symbol_impl, sym, sec, mode, enabled_rules, candle_slot, use_cache, True): sym
             for sym, sec in targets
         }
         for fut in concurrent.futures.as_completed(future_map):
             try:
-                res = fut.result()
+                res, all_cand = fut.result()
                 if res is not None:
                     res["sectorConfirmation"] = compute_sector_confirmation(
                         res["symbol"], res["sector"], mode, sector_summary
                     )
                     matched_results.append(res)
+                if all_cand is not None:
+                    all_cand["sectorConfirmation"] = compute_sector_confirmation(
+                        all_cand["symbol"], all_cand["sector"], mode, sector_summary
+                    )
+                    all_hour_candidates.append(all_cand)
             except Exception:
                 pass
 
@@ -3409,6 +3559,14 @@ def run_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 r["displaySymbol"],
             )
         )
+
+    all_hour_candidates.sort(
+        key=lambda c: (
+            str(c.get("signalSlot") or "99:99"),
+            -int((c.get("sectorConfirmation") or {}).get("confirmed", False)),
+            c["displaySymbol"],
+        )
+    )
 
     elapsed_ms = int((time.time() - start) * 1000)
     last_trading_date = market_info["lastTradingDate"]
@@ -3435,6 +3593,7 @@ def run_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "rulesMeta": get_rules_meta(mode),
         "sectorSummary": sector_summary,
         "results": matched_results,
+        "allHourCandidates": all_hour_candidates,
     }
 
 
@@ -3479,6 +3638,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 "source": src,
                 "strikeKey": sk,
                 "signalSlot": str(item.get("signalSlot") or default_signal_slot),
+                "matchedSlots": item.get("matchedSlots") if isinstance(item.get("matchedSlots"), list) else None,
                 "prevDailyLow": item.get("prevDailyLow"),
                 "spotLowBrokenAt": item.get("spotLowBrokenAt"),
                 "spotLowBroken": bool(item.get("spotLowBroken", False)),
@@ -3495,6 +3655,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     "source": default_src,
                     "strikeKey": default_sk,
                     "signalSlot": default_signal_slot,
+                    "matchedSlots": None,
                     "prevDailyLow": None,
                     "spotLowBrokenAt": None,
                     "spotLowBroken": False,
@@ -3545,11 +3706,17 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 spot_vwap_hit_at = spot_candle_info.get("vwapHitAt")
                 spot_trig_src = spot_candle_info.get("triggerSource")
 
-                # F&O Scanner entry is strictly from Option Chart (Option VWAP OR Option Fib Pivot).
-                # Spot chart is used ONLY for Stop Loss tracking.
+                # F&O Scanner entry requires ALL Option Chart conditions:
+                # 1) Post-signal Option VWAP or Fib Support Pivot touch,
+                # 2) Option VWAP >= 45 degree slope,
+                # 3) Option 09:15 Low SL and Spot SL intact.
                 touched_vwap = bool(opt_hit_at)
                 vwap_hit_at = str(opt_hit_at) if opt_hit_at else None
                 trigger_source = str(opt_trig_src or "Option VWAP") if opt_hit_at else None
+                opt_ang_passed = bool(oc.get("vwapAngle45Passed"))
+                opt_sl_intact = bool(oc.get("slIntact", True))
+                spot_sl_broken = bool((setup.get("spotStopLoss") or {}).get("brokenOnLastClose", False))
+                opt_buy_ready_strict = bool(oc.get("optionBuyReady")) and not spot_sl_broken
 
                 bars_1h = setup.get("bars") or []
                 if src == "bearish_futures":
@@ -3587,7 +3754,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     opt_first_1h_high_broken = False
                     opt_first_1h_high_broken_at = None
                     bf_entry_trigger = None
-                    triggered = touched_vwap
+                    triggered = bool(touched_vwap and opt_ang_passed and opt_sl_intact and not spot_sl_broken)
 
                 spot_low_broken = bool(task.get("spotLowBroken"))
 
@@ -3634,7 +3801,6 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 opt_ang_cur = float(oc.get("angleCurrentDeg") or 0.0)
                 opt_ang_1015 = float(oc.get("angle1015Deg") or 0.0)
                 opt_best_ang = float(oc.get("bestPostAngleDeg") or opt_ang_cur)
-                opt_ang_passed = bool(oc.get("vwapAngle45Passed"))
                 return {
                     "symbol": setup["symbol"],
                     "displaySymbol": setup["displaySymbol"],
@@ -3657,6 +3823,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     "entryTrigger": bf_entry_trigger if src == "bearish_futures" else None,
                     "entryRule": entry_rule_val,
                     "signalSlot": setup.get("signalSlot") or task_signal_slot,
+                    "matchedSlots": task.get("matchedSlots") or [setup.get("signalSlot") or task_signal_slot],
                     "nextWaitSlot": setup.get("nextWaitSlot"),
                     "triggerSource": trigger_source,
                     "spotTriggerSource": spot_trig_src,
@@ -3687,7 +3854,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     "optionBestAngleDeg": opt_best_ang,
                     "distanceFromVwapPct": float(oc.get("distanceFromVwapPct") or 0.0),
                     "onVwapNow": bool(oc.get("onVwapNow")),
-                    "optionBuyReady": bool(oc.get("optionBuyReady")),
+                    "optionBuyReady": opt_buy_ready_strict,
                     "entryPremium": round(opt_entry, 2),
                     "currentPremium": round(float(oc["currentPremium"]), 2),
                     "priceSource": oc.get("priceSource"),

@@ -275,6 +275,7 @@ export default function App() {
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
   const [preferredStrikeKey, setPreferredStrikeKey] = useState<OptionChartKey | null>(null);
   const [preferredInspectMode, setPreferredInspectMode] = useState<ScanMode | null>(null);
+  const [preferredSignalSlot, setPreferredSignalSlot] = useState<string | null>(null);
   const [journalPrefill, setJournalPrefill] = useState<JournalPrefill | null>(null);
   const [fnoBatchAlerts, setFnoBatchAlerts] = useState<StockEntryAlertCard[]>([]);
   const [fnoBatchLoading, setFnoBatchLoading] = useState<boolean>(false);
@@ -629,45 +630,101 @@ export default function App() {
     }
   };
 
-  const openStockInspector = useCallback((stock: ScannedStock) => {
-    setPreferredStrikeKey(null);
-    setPreferredInspectMode(null);
-    setSelectedSymbol(stock.symbol);
-    setActiveTab('entry_exit');
-  }, []);
+  const activeSignalSlot = useMemo(
+    () => resolveScanSignalSlot(scanData, candleSlot),
+    [scanData, candleSlot]
+  );
+
+  const allFnoCandidates = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        symbol: string;
+        displaySymbol: string;
+        mode: ScanMode;
+        signalSlot: string;
+        matchedSlots: string[];
+        sector: string;
+        sectorConfirmation?: ScannedStock['sectorConfirmation'];
+      }
+    >();
+
+    for (const r of scanData?.results ?? []) {
+      map.set(r.displaySymbol, {
+        symbol: r.symbol,
+        displaySymbol: r.displaySymbol,
+        mode: r.mode,
+        signalSlot: activeSignalSlot,
+        matchedSlots: [activeSignalSlot],
+        sector: r.sector,
+        sectorConfirmation: r.sectorConfirmation,
+      });
+    }
+
+    for (const c of scanData?.allHourCandidates ?? []) {
+      const existing = map.get(c.displaySymbol);
+      map.set(c.displaySymbol, {
+        symbol: c.symbol,
+        displaySymbol: c.displaySymbol,
+        mode: c.mode,
+        signalSlot: c.signalSlot || existing?.signalSlot || activeSignalSlot,
+        matchedSlots: c.matchedSlots?.length ? c.matchedSlots : existing?.matchedSlots ?? [activeSignalSlot],
+        sector: c.sector || existing?.sector || 'F&O',
+        sectorConfirmation: c.sectorConfirmation ?? existing?.sectorConfirmation,
+      });
+    }
+
+    return Array.from(map.values());
+  }, [scanData?.results, scanData?.allHourCandidates, activeSignalSlot]);
+
+  const fnoAlertBySymbol = useMemo(
+    () => new Map(fnoBatchAlerts.map((a) => [a.displaySymbol, a])),
+    [fnoBatchAlerts]
+  );
+
+  const openStockInspector = useCallback(
+    (stock: ScannedStock) => {
+      const candidateSlot =
+        fnoAlertBySymbol.get(stock.displaySymbol)?.signalSlot ??
+        allFnoCandidates.find((c) => c.displaySymbol === stock.displaySymbol)?.signalSlot ??
+        activeSignalSlot;
+      setPreferredStrikeKey(null);
+      setPreferredInspectMode(null);
+      setPreferredSignalSlot(candidateSlot);
+      setSelectedSymbol(stock.symbol);
+      setActiveTab('entry_exit');
+    },
+    [fnoAlertBySymbol, allFnoCandidates, activeSignalSlot]
+  );
 
   const openFnoAlertInspector = useCallback(
-    (symbol: string, strikeKey: OptionChartKey, mode: ScanMode) => {
+    (symbol: string, strikeKey: OptionChartKey, mode: ScanMode, signalSlot?: string) => {
       setPreferredStrikeKey(strikeKey);
       setPreferredInspectMode(mode);
+      setPreferredSignalSlot(signalSlot ?? null);
       setSelectedSymbol(symbol);
       setActiveTab('entry_exit');
     },
     []
   );
 
-  const activeSignalSlot = useMemo(
-    () => resolveScanSignalSlot(scanData, candleSlot),
-    [scanData, candleSlot]
-  );
-
-  const fnoScanSymbolsKey = (scanData?.results ?? [])
-    .map((r) => `${r.symbol}:${r.mode}`)
+  const fnoScanSymbolsKey = allFnoCandidates
+    .map((r) => `${r.symbol}:${r.mode}:${r.signalSlot}`)
     .join(',');
 
   const refreshFnoEntryAlerts = useCallback(
     async (force: boolean, silent: boolean, isAutoPoll = false) => {
-      const fnoResults = scanData?.results ?? [];
-      if (!fnoResults.length) {
+      if (!allFnoCandidates.length) {
         setFnoBatchAlerts([]);
         return;
       }
-      const items = fnoResults.map((r) => ({
+      const items = allFnoCandidates.map((r) => ({
         symbol: r.displaySymbol,
         source: 'fno_scanner' as const,
         mode: r.mode,
         strikeKey: (r.mode === 'bullish' ? 'ce_next' : 'pe_next') as OptionChartKey,
-        signalSlot: activeSignalSlot,
+        signalSlot: r.signalSlot,
+        matchedSlots: r.matchedSlots,
       }));
       if (!silent) setFnoBatchLoading(true);
       try {
@@ -685,12 +742,14 @@ export default function App() {
         const payload = (await res.json()) as EntryAlertsBatchResponse;
         if (!res.ok || !Array.isArray(payload.alerts)) return;
 
-        const scanBySym = new Map(fnoResults.map((r) => [r.displaySymbol, r]));
+        const scanBySym = new Map(allFnoCandidates.map((r) => [r.displaySymbol, r]));
         const enrichedAlerts = payload.alerts
           .map((a) => {
             const meta = scanBySym.get(a.displaySymbol);
             return {
               ...a,
+              signalSlot: a.signalSlot ?? meta?.signalSlot ?? activeSignalSlot,
+              matchedSlots: a.matchedSlots ?? meta?.matchedSlots,
               sector: a.sector ?? meta?.sector,
               sectorConfirmation: a.sectorConfirmation ?? meta?.sectorConfirmation,
             };
@@ -698,14 +757,16 @@ export default function App() {
           .sort((a, b) => {
             const hitDiff = Number(Boolean(b.touchedVwap)) - Number(Boolean(a.touchedVwap));
             if (hitDiff !== 0) return hitDiff;
-            return String(a.vwapHitAt || '99:99').localeCompare(String(b.vwapHitAt || '99:99'));
+            const timeDiff = String(a.vwapHitAt || '99:99').localeCompare(String(b.vwapHitAt || '99:99'));
+            if (timeDiff !== 0) return timeDiff;
+            return a.displaySymbol.localeCompare(b.displaySymbol);
           });
         setFnoBatchAlerts(enrichedAlerts);
 
         const sessionDay =
           scanData?.lastTradingDate || new Date().toISOString().slice(0, 10);
         const sessionAlertKey = (a: StockEntryAlertCard) =>
-          `entry:${a.sessionDate || sessionDay}:fno_scanner:${activeSignalSlot}:${a.symbol}:${a.contract}`;
+          `entry:${a.sessionDate || sessionDay}:fno_scanner:${a.signalSlot || activeSignalSlot}:${a.symbol}:${a.contract}`;
         const newlyTriggered = enrichedAlerts.filter(
           (a) => a.touchedVwap && !hasAlertBeenReceived(sessionAlertKey(a))
         );
@@ -725,7 +786,8 @@ export default function App() {
           const formatHitText = (a: StockEntryAlertCard) => {
             const hitTime = a.vwapHitAt || 'Intraday';
             const srcName = a.triggerSource || 'VWAP / Pivot';
-            const base = `${hitTime} IST · ${srcName}`;
+            const sigTag = a.signalSlot ? ` · Sig ${a.signalSlot}` : '';
+            const base = `${hitTime} IST${sigTag} · ${srcName}`;
             return isLiveSession ? `${base} (Alert ${detectedClock})` : base;
           };
 
@@ -747,7 +809,8 @@ export default function App() {
               slPrice: `SL ₹${a.firstCandleLow.toFixed(1)}`,
               triggerText: formatHitText(a),
               sectorLabel,
-              onOpen: () => openFnoAlertInspector(a.symbol, a.strikeKey, a.mode),
+              onOpen: () =>
+                openFnoAlertInspector(a.symbol, a.strikeKey, a.mode, a.signalSlot),
             };
           });
 
@@ -755,18 +818,27 @@ export default function App() {
             .map((a) => `${a.displaySymbol} ${a.contract} · ${formatHitText(a)}`)
             .join('\n');
 
+          const distinctSlots = Array.from(
+            new Set(newlyTriggered.map((a) => a.signalSlot || activeSignalSlot))
+          ).sort();
+
           pushAlertPopup({
             title: `${newlyTriggered.length} Ready Option Chart ${
               newlyTriggered.length === 1 ? 'Entry' : 'Entries'
             }`,
-            sourceLabel: `F&O ${activeSignalSlot} Signal -> Option ${firstAlert.nextWaitSlot ?? 'Next'}+ Entry`,
+            sourceLabel: `F&O ${distinctSlots.join(', ')} Signal -> Option 45° VWAP Entry`,
             detail: names,
             rows: popupRows,
             time: new Date().toLocaleTimeString(),
             tone: firstAlert.mode === 'bearish' ? 'bearish' : 'bullish',
             actionLabel: `Open ${firstAlert.displaySymbol}`,
             onAction: () =>
-              openFnoAlertInspector(firstAlert.symbol, firstAlert.strikeKey, firstAlert.mode),
+              openFnoAlertInspector(
+                firstAlert.symbol,
+                firstAlert.strikeKey,
+                firstAlert.mode,
+                firstAlert.signalSlot
+              ),
             onReplaySound: () => {
               unlockAudioContext();
               playOptionVwapTouchChime();
@@ -775,7 +847,7 @@ export default function App() {
           sendDesktopAlertNotification(
             `Option VWAP / Pivot Entry (${newlyTriggered.length} Stock${newlyTriggered.length > 1 ? 's' : ''})`,
             names,
-            `fno-vwap-${scanData?.mode ?? scanMode}-${activeSignalSlot}`
+            `fno-vwap-${scanData?.mode ?? scanMode}-${distinctSlots.join('-')}`
           );
         }
       } catch {
@@ -793,14 +865,13 @@ export default function App() {
   }, [refreshFnoEntryAlerts]);
 
   useEffect(() => {
-    const resultsLen = scanData?.results?.length ?? 0;
-    if (resultsLen === 0) return;
+    if (allFnoCandidates.length === 0) return;
     if (scanData?.marketStatus === 'CLOSED' && !istContext.isLiveMarket) return;
     const timer = window.setInterval(() => {
       void refreshFnoEntryAlerts(false, true, true);
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [scanData?.results?.length, scanData?.marketStatus, istContext.isLiveMarket, refreshFnoEntryAlerts]);
+  }, [allFnoCandidates.length, scanData?.marketStatus, istContext.isLiveMarket, refreshFnoEntryAlerts]);
 
   useEffect(() => {
     const bfLen = bearishFuturesData?.results?.length ?? 0;
@@ -1042,6 +1113,7 @@ export default function App() {
   const openBearishAtmPeInspector = (symbol: string) => {
     setPreferredStrikeKey('pe_atm');
     setPreferredInspectMode('bearish');
+    setPreferredSignalSlot(null);
     setSelectedSymbol(symbol);
     setActiveTab('entry_exit');
   };
@@ -1050,6 +1122,12 @@ export default function App() {
     () => (scanData?.results ?? []).filter((r) => r.sectorConfirmation?.confirmed).length,
     [scanData]
   );
+
+  const fnoSatisfiedCount = useMemo(
+    () => fnoBatchAlerts.filter((a) => Boolean(a.touchedVwap)).length,
+    [fnoBatchAlerts]
+  );
+  const fnoWaitingCount = Math.max(0, allFnoCandidates.length - fnoSatisfiedCount);
 
   const isMarketClosed = scanData?.marketStatus === 'CLOSED' || !istContext.isLiveMarket;
   const effectiveAvailableSlots = isMarketClosed ? NSE_HOURLY_SLOTS : istContext.availableSlots;
@@ -1100,6 +1178,7 @@ export default function App() {
                   if (tabId !== 'entry_exit') {
                     setPreferredStrikeKey(null);
                     setPreferredInspectMode(null);
+                    setPreferredSignalSlot(null);
                   }
                   setActiveTab(tabId);
                 }}
@@ -1173,6 +1252,7 @@ export default function App() {
               if (tabId !== 'entry_exit') {
                 setPreferredStrikeKey(null);
                 setPreferredInspectMode(null);
+                setPreferredSignalSlot(null);
               }
               setActiveTab(tabId);
             }}
@@ -1584,9 +1664,16 @@ export default function App() {
                         {scanData.matchedCount}
                       </div>
                       <div className="text-xs text-slate-600 mt-0.5">
-                        {newMatchesBanner
-                          ? newMatchesBanner
-                          : `${confirmedCount} in Top 3 ${scanData.mode === 'bullish' ? 'Gainer' : 'Loser'} Sectors`}
+                        {fnoBatchAlerts.length > 0 ? (
+                          <span>
+                            <span className="font-semibold text-green-700">{fnoSatisfiedCount} Ready</span> in Entry &amp; Exit ·{' '}
+                            <span className="font-semibold text-amber-700">{fnoWaitingCount} Waiting</span> in Scanner ({allFnoCandidates.length} across 1H slots)
+                          </span>
+                        ) : newMatchesBanner ? (
+                          newMatchesBanner
+                        ) : (
+                          `${confirmedCount} in Top 3 ${scanData.mode === 'bullish' ? 'Gainer' : 'Loser'} Sectors`
+                        )}
                       </div>
                     </div>
 
@@ -1691,6 +1778,9 @@ export default function App() {
                         <div className="md:hidden divide-y divide-slate-200">
                           {filteredResults.map((stock) => {
                             const sc = stock.sectorConfirmation;
+                            const alertInfo = fnoAlertBySymbol.get(stock.displaySymbol);
+                            const isEntered = Boolean(alertInfo?.touchedVwap);
+                            const waitOptAngle = alertInfo?.optionAngleDeg ?? alertInfo?.vwapAngleDeg ?? 0;
                             return (
                               <div
                                 key={`m-${stock.symbol}`}
@@ -1729,12 +1819,20 @@ export default function App() {
                                     {stock.changePct.toFixed(2)}%
                                   </span>
                                 </div>
-                                <div className="flex items-center justify-between text-xs">
-                                  <span className="font-mono text-slate-500">
-                                    {stock.passedRulesCount}/{stock.totalEnabledRules} rules · {stock.entryPlan?.recommendedContract ?? ''}
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span
+                                    className={`font-mono font-semibold truncate ${
+                                      isEntered ? 'text-green-700' : 'text-amber-700'
+                                    }`}
+                                  >
+                                    {isEntered
+                                      ? `Entered ${alertInfo?.vwapHitAt ?? 'Live'} IST (${alertInfo?.triggerSource ?? 'Opt VWAP'})`
+                                      : fnoBatchLoading && !alertInfo
+                                      ? 'Checking Opt 45° VWAP...'
+                                      : `Waiting ${alertInfo?.nextWaitSlot ?? 'Next'}+ (Opt ${waitOptAngle >= 0 ? '+' : ''}${waitOptAngle.toFixed(0)}°)`}
                                   </span>
-                                  <span className="inline-flex items-center gap-0.5 font-semibold text-blue-600">
-                                    Entry &amp; Exit
+                                  <span className="inline-flex items-center gap-0.5 font-semibold text-blue-600 shrink-0">
+                                    {isEntered ? 'Entry & Exit' : 'Inspect'}
                                     <ChevronRight className="w-3.5 h-3.5" />
                                   </span>
                                 </div>
@@ -1804,12 +1902,15 @@ export default function App() {
                                   </button>
                                 </th>
                                 <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Rules</th>
-                                <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Entry &amp; Exit</th>
+                                <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Option Entry Status</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 text-xs">
                               {filteredResults.map((stock) => {
                                 const sc = stock.sectorConfirmation;
+                                const alertInfo = fnoAlertBySymbol.get(stock.displaySymbol);
+                                const isEntered = Boolean(alertInfo?.touchedVwap);
+                                const waitOptAngle = alertInfo?.optionAngleDeg ?? alertInfo?.vwapAngleDeg ?? 0;
                                 return (
                                   <tr
                                     key={stock.symbol}
@@ -1893,10 +1994,27 @@ export default function App() {
                                       </span>
                                     </td>
                                     <td className="py-2.5 px-3.5 align-middle text-right whitespace-nowrap">
-                                      <span className="inline-flex items-center gap-0.5 text-xs font-medium text-blue-600 hover:text-blue-800">
-                                        Inspect
-                                        <ChevronRight className="w-3.5 h-3.5" />
-                                      </span>
+                                      <div className="inline-flex flex-col items-end">
+                                        <span
+                                          className={`inline-flex items-center gap-0.5 text-xs font-semibold ${
+                                            isEntered ? 'text-green-700' : 'text-amber-700'
+                                          }`}
+                                        >
+                                          {isEntered
+                                            ? `Entered ${alertInfo?.vwapHitAt ?? 'Live'} IST`
+                                            : fnoBatchLoading && !alertInfo
+                                            ? 'Checking...'
+                                            : `Waiting ${alertInfo?.nextWaitSlot ?? 'Next'}+`}
+                                          <ChevronRight className="w-3.5 h-3.5" />
+                                        </span>
+                                        <span className="text-[10px] font-mono text-slate-500">
+                                          {isEntered
+                                            ? `${alertInfo?.contract ?? ''} · ${alertInfo?.triggerSource ?? 'Opt VWAP'}`
+                                            : alertInfo
+                                            ? `Opt ${waitOptAngle >= 0 ? '+' : ''}${waitOptAngle.toFixed(1)}° (Req ≥45°)`
+                                            : stock.entryPlan?.recommendedContract ?? ''}
+                                        </span>
+                                      </div>
                                     </td>
                                   </tr>
                                 );
@@ -1932,6 +2050,7 @@ export default function App() {
             selectedSymbol={selectedSymbol}
             preferredStrikeKey={preferredStrikeKey}
             preferredMode={preferredInspectMode}
+            preferredSignalSlot={preferredSignalSlot}
             audioAlertsEnabled={audioAlertsEnabled}
             onToggleAudioAlerts={() => {
               unlockAudioContext();

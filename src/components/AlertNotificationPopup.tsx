@@ -106,9 +106,9 @@ export function AlertNotificationPopup({
                       row.onOpen ? 'hover:bg-slate-100 cursor-pointer transition-colors' : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="text-xs font-bold text-slate-900 truncate">
+                        <span className="text-xs font-bold font-mono text-slate-900 break-words">
                           {row.strikeLabel}
                         </span>
                         {row.copyText && (

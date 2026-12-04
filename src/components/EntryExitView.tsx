@@ -70,18 +70,6 @@ function getNextWaitSlotLabel(signalSlot: string): string | null {
   return null;
 }
 
-function normalizeHourSlot(hhmm?: string | null): string {
-  if (!hhmm || !hhmm.includes(':')) return '10:15';
-  const [hStr, mStr] = hhmm.split(':');
-  const h = Number(hStr);
-  const m = Number(mStr);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return '10:15';
-  const totalMins = h * 60 + m;
-  if (totalMins < 10 * 60 + 15) return '09:15';
-  const idx = Math.min(6, Math.max(0, Math.floor((totalMins - (9 * 60 + 15)) / 60)));
-  return NSE_SLOT_ORDER[idx];
-}
-
 function formatTop3SectorLabel(
   sc: SectorConfirmation | undefined,
   mode: ScanMode,
@@ -126,6 +114,7 @@ interface EntryExitViewProps {
   selectedSymbol: string | null;
   preferredStrikeKey?: OptionChartKey | null;
   preferredMode?: ScanMode | null;
+  preferredSignalSlot?: string | null;
   audioAlertsEnabled?: boolean;
   onToggleAudioAlerts?: () => void;
   onSelectSymbol: (symbol: string) => void;
@@ -163,6 +152,7 @@ export function EntryExitView({
   selectedSymbol,
   preferredStrikeKey = null,
   preferredMode = null,
+  preferredSignalSlot = null,
   audioAlertsEnabled = true,
   onToggleAudioAlerts,
   onSelectSymbol,
@@ -171,6 +161,7 @@ export function EntryExitView({
   onTriggerAlertPopup,
 }: EntryExitViewProps) {
   const results = scanData?.results ?? [];
+  const allHourCandidates = scanData?.allHourCandidates ?? [];
   const bfResults = bearishFuturesData?.results ?? [];
   const swingResults = swingData?.results ?? [];
   const activeSignalSlot = useMemo(() => resolveActiveSignalSlot(scanData), [scanData]);
@@ -191,7 +182,6 @@ export function EntryExitView({
   const [activeStrategy, setActiveStrategy] = useState<EntryStrategyTab>(() =>
     preferredStrikeKey === 'pe_atm' ? 'bearish_futures' : 'fno_scanner'
   );
-  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>('all');
   const [selectedSwingSymbol, setSelectedSwingSymbol] = useState<string | null>(null);
 
   const [manualInput, setManualInput] = useState<string>('');
@@ -203,6 +193,7 @@ export function EntryExitView({
   );
   const [localModeOverride, setLocalModeOverride] = useState<ScanMode | null>(null);
   const [localStrikeOverride, setLocalStrikeOverride] = useState<OptionChartKey | null>(null);
+  const [localSignalSlotOverride, setLocalSignalSlotOverride] = useState<string | null>(null);
   const [activeCardSource, setActiveCardSource] = useState<'fno_scanner' | 'bearish_futures' | null>(null);
 
   const [intraday, setIntraday] = useState<IntradaySetupResponse | null>(null);
@@ -256,6 +247,7 @@ export function EntryExitView({
   useEffect(() => {
     setLocalModeOverride(null);
     setLocalStrikeOverride(null);
+    setLocalSignalSlotOverride(null);
     setActiveCardSource(null);
     setManualOverrideActive(false);
     if (selectedSymbol) {
@@ -394,10 +386,23 @@ export function EntryExitView({
     });
   }, [bfResults, bearishFuturesData?.lastTradingDate]);
 
+  const normalizedInspectSym = symbolToInspect.replace(/\.NS$/i, '').toUpperCase();
+  const matchedAllHourCandidate = useMemo(
+    () =>
+      allHourCandidates.find((c) => c.displaySymbol === normalizedInspectSym) ?? null,
+    [allHourCandidates, normalizedInspectSym]
+  );
+  const inspectSignalSlot =
+    localSignalSlotOverride ??
+    preferredSignalSlot ??
+    sharedFnoAlerts?.find((a) => a.displaySymbol === normalizedInspectSym)?.signalSlot ??
+    matchedAllHourCandidate?.signalSlot ??
+    activeSignalSlot;
+
   const fetchIntraday = useCallback(
     async (force: boolean, silent: boolean, isAutoPoll = false) => {
       if (!symbolToInspect || activeStrategy === 'swing_screener') return;
-      const cacheKey = `${symbolToInspect.toUpperCase()}:${effectiveMode}:${activeSignalSlot}`;
+      const cacheKey = `${symbolToInspect.toUpperCase()}:${effectiveMode}:${inspectSignalSlot}`;
       if (!force && !isAutoPoll) {
         const cached = intradayCacheRef.current.get(cacheKey);
         if (cached && Date.now() - cached.ts < 12000) {
@@ -412,7 +417,7 @@ export function EntryExitView({
       try {
         const query = [
           `mode=${effectiveMode}`,
-          `signalSlot=${encodeURIComponent(activeSignalSlot)}`,
+          `signalSlot=${encodeURIComponent(inspectSignalSlot)}`,
           force ? 'force=true' : '',
           !force && isAutoPoll ? 'livePoll=true' : '',
         ]
@@ -433,10 +438,45 @@ export function EntryExitView({
         if (!silent) setLoading(false);
       }
     },
-    [symbolToInspect, effectiveMode, activeStrategy, activeSignalSlot]
+    [symbolToInspect, effectiveMode, activeStrategy, inspectSignalSlot]
   );
 
-  const scanSymbolsKey = results.map((r) => `${r.symbol}:${r.mode}`).join(',');
+  const mergedFnoCandidates = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        symbol: string;
+        displaySymbol: string;
+        mode: ScanMode;
+        signalSlot: string;
+        matchedSlots?: string[];
+      }
+    >();
+    for (const r of results) {
+      map.set(r.displaySymbol, {
+        symbol: r.symbol,
+        displaySymbol: r.displaySymbol,
+        mode: r.mode,
+        signalSlot: activeSignalSlot,
+        matchedSlots: [activeSignalSlot],
+      });
+    }
+    for (const c of allHourCandidates) {
+      const existing = map.get(c.displaySymbol);
+      map.set(c.displaySymbol, {
+        symbol: c.symbol,
+        displaySymbol: c.displaySymbol,
+        mode: c.mode,
+        signalSlot: c.signalSlot || existing?.signalSlot || activeSignalSlot,
+        matchedSlots: c.matchedSlots?.length ? c.matchedSlots : existing?.matchedSlots,
+      });
+    }
+    return Array.from(map.values());
+  }, [results, allHourCandidates, activeSignalSlot]);
+
+  const scanSymbolsKey = mergedFnoCandidates
+    .map((r) => `${r.symbol}:${r.mode}:${r.signalSlot}`)
+    .join(',');
   const bfSymbolsKey = bfResults
     .map(
       (r) =>
@@ -451,12 +491,13 @@ export function EntryExitView({
       const fnoManagedByParent = sharedFnoAlerts !== undefined;
       const fnoItems = fnoManagedByParent
         ? []
-        : results.map((r) => ({
+        : mergedFnoCandidates.map((r) => ({
             symbol: r.displaySymbol,
             source: 'fno_scanner' as const,
             mode: r.mode,
             strikeKey: (r.mode === 'bullish' ? 'ce_next' : 'pe_next') as OptionChartKey,
-            signalSlot: activeSignalSlot,
+            signalSlot: r.signalSlot,
+            matchedSlots: r.matchedSlots,
           }));
       const includeBfInBatch =
         bfResults.length > 0 && (silent || force || activeStrategy === 'bearish_futures');
@@ -498,7 +539,7 @@ export function EntryExitView({
             `entry:${a.sessionDate || sessionDay}:${
               a.sourceScanner === 'bearish_futures'
                 ? 'bearish_futures'
-                : `fno_scanner:${activeSignalSlot}`
+                : `fno_scanner:${a.signalSlot || activeSignalSlot}`
             }:${a.symbol}:${a.contract}`;
           const newlyTriggered = payload.alerts.filter((a) => {
             if (!a.touchedVwap || hasAlertBeenReceived(sessionAlertKey(a))) return false;
@@ -952,125 +993,35 @@ export function EntryExitView({
     return localFno;
   }, [sharedFnoAlerts, batchAlerts]);
 
-  const fnoAllCards = useMemo<StockEntryAlertCard[]>(() => {
-    const alertMap = new Map(effectiveFnoAlerts.map((a) => [a.displaySymbol, a]));
-    const cards: StockEntryAlertCard[] = [];
-    const seen = new Set<string>();
-
-    for (const stock of results) {
-      seen.add(stock.displaySymbol);
-      const alertCard = alertMap.get(stock.displaySymbol);
-      if (alertCard) {
-        cards.push({
-          ...alertCard,
-          sector: alertCard.sector ?? stock.sector,
-          sectorConfirmation: alertCard.sectorConfirmation ?? stock.sectorConfirmation,
-        });
-        continue;
-      }
-      const strikeKey: OptionChartKey = stock.mode === 'bullish' ? 'ce_next' : 'pe_next';
-      const strikeVal =
-        stock.mode === 'bullish'
-          ? stock.entryPlan?.nextAtmCeStrike
-          : stock.entryPlan?.nextAtmPeStrike;
-      const contract =
-        stock.entryPlan?.recommendedContract ??
-        (strikeVal ? `${strikeVal} ${stock.mode === 'bullish' ? 'CE' : 'PE'}` : 'ATM');
-      const lotSize = stock.entryPlan?.lotSize ?? 1;
-      cards.push({
-        symbol: stock.symbol,
-        displaySymbol: stock.displaySymbol,
-        sector: stock.sector,
-        sectorConfirmation: stock.sectorConfirmation,
-        mode: stock.mode,
-        sourceScanner: 'fno_scanner',
-        sourceLabel: 'F&O Scanner',
-        vwapHitAt: null,
-        vwapLastHitAt: null,
-        vwapHitTimes: [],
-        spotVwapHitAt: null,
-        spotVwapHitTimes: [],
-        sessionDate: scanData?.lastTradingDate ?? '',
-        spotClose: stock.lastPrice,
-        spotVwap: stock.entryPlan?.vwapEntry ?? stock.lastPrice,
-        contract,
-        strikeKey,
-        lotSize,
-        touchedVwap: false,
-        touched1015Vwap: false,
-        touchedCurrentVwap: false,
-        anglePassed: false,
-        vwapAngleDeg: 0,
-        entryPremium: 0,
-        currentPremium: 0,
-        firstCandleLow: 0,
-        riskPerUnit: 0,
-        capitalPerLot: 0,
-        stopLossValuePerLot: 0,
-        target1Label: stock.entryPlan?.firstTarget?.label ?? 'R1',
-        target1Price: 0,
-        target1ProfitPerLot: 0,
-        target3Label: 'R3',
-        target3Price: 0,
-        target3ProfitPerLot: 0,
-        targets: [],
-      });
-    }
-
-    for (const card of effectiveFnoAlerts) {
-      if (!seen.has(card.displaySymbol)) {
-        cards.push(card);
-      }
-    }
-
-    return cards.sort((a, b) => {
-      const hitDiff = Number(Boolean(b.touchedVwap)) - Number(Boolean(a.touchedVwap));
-      if (hitDiff !== 0) return hitDiff;
-      if (a.touchedVwap && b.touchedVwap) {
+  // Entry & Exit shows STRICTLY condition-satisfied F&O stocks across ALL 1H timeframes chronologically
+  const fnoTriggeredCards = useMemo<StockEntryAlertCard[]>(() => {
+    const metaBySym = new Map(results.map((r) => [r.displaySymbol, r]));
+    const candBySym = new Map(allHourCandidates.map((c) => [c.displaySymbol, c]));
+    return effectiveFnoAlerts
+      .filter((a) => Boolean(a.touchedVwap))
+      .map((card) => {
+        const stockMeta = metaBySym.get(card.displaySymbol);
+        const candMeta = candBySym.get(card.displaySymbol);
+        return {
+          ...card,
+          signalSlot: card.signalSlot ?? candMeta?.signalSlot ?? activeSignalSlot,
+          matchedSlots: card.matchedSlots ?? candMeta?.matchedSlots,
+          sector: card.sector ?? stockMeta?.sector ?? candMeta?.sector,
+          sectorConfirmation:
+            card.sectorConfirmation ?? stockMeta?.sectorConfirmation ?? candMeta?.sectorConfirmation,
+        };
+      })
+      .sort((a, b) => {
         const tA = a.vwapHitAt || '99:99';
         const tB = b.vwapHitAt || '99:99';
         if (tA !== tB) return tA.localeCompare(tB);
-      }
-      const secDiff =
-        Number(Boolean(b.sectorConfirmation?.confirmed)) -
-        Number(Boolean(a.sectorConfirmation?.confirmed));
-      if (secDiff !== 0) return secDiff;
-      return a.displaySymbol.localeCompare(b.displaySymbol);
-    });
-  }, [effectiveFnoAlerts, results, scanData?.lastTradingDate]);
-
-  const fnoTriggeredCards = useMemo(
-    () => fnoAllCards.filter((a) => Boolean(a.touchedVwap)),
-    [fnoAllCards]
-  );
-
-  const fnoWaitingCards = useMemo(
-    () => fnoAllCards.filter((a) => !a.touchedVwap),
-    [fnoAllCards]
-  );
-
-  const fnoWaitingCount = fnoWaitingCards.length;
-
-  const fnoSlotGroups = useMemo(() => {
-    const map = new Map<string, StockEntryAlertCard[]>();
-    for (const card of fnoTriggeredCards) {
-      const slot = normalizeHourSlot(card.vwapHitAt);
-      const list = map.get(slot) ?? [];
-      list.push(card);
-      map.set(slot, list);
-    }
-    return NSE_SLOT_ORDER.filter((slot) => map.has(slot)).map((slot) => ({
-      slot,
-      cards: map.get(slot) ?? [],
-    }));
-  }, [fnoTriggeredCards]);
-
-  const resolvedFnoTimeSlot = useMemo(() => {
-    if (selectedTimeSlot === 'waiting' && fnoWaitingCards.length > 0) return 'waiting';
-    if (selectedTimeSlot === 'all' || selectedTimeSlot === 'latest_auto') return 'all';
-    if (fnoSlotGroups.some((g) => g.slot === selectedTimeSlot)) return selectedTimeSlot;
-    return 'all';
-  }, [fnoSlotGroups, fnoWaitingCards.length, selectedTimeSlot]);
+        const secDiff =
+          Number(Boolean(b.sectorConfirmation?.confirmed)) -
+          Number(Boolean(a.sectorConfirmation?.confirmed));
+        if (secDiff !== 0) return secDiff;
+        return a.displaySymbol.localeCompare(b.displaySymbol);
+      });
+  }, [effectiveFnoAlerts, results, allHourCandidates, activeSignalSlot]);
 
   const bfTriggeredCards = useMemo(() => {
     const refreshedBfMap = new Map(
@@ -1115,15 +1066,9 @@ export function EntryExitView({
 
   const visibleOptionCards = useMemo(() => {
     if (activeStrategy === 'bearish_futures') return bfTriggeredCards;
-    if (activeStrategy === 'fno_scanner') {
-      if (resolvedFnoTimeSlot === 'waiting') return fnoWaitingCards;
-      if (resolvedFnoTimeSlot === 'all') return fnoAllCards;
-      return fnoTriggeredCards.filter(
-        (c) => normalizeHourSlot(c.vwapHitAt) === resolvedFnoTimeSlot
-      );
-    }
+    if (activeStrategy === 'fno_scanner') return fnoTriggeredCards;
     return [];
-  }, [activeStrategy, bfTriggeredCards, fnoAllCards, fnoTriggeredCards, fnoWaitingCards, resolvedFnoTimeSlot]);
+  }, [activeStrategy, bfTriggeredCards, fnoTriggeredCards]);
 
   const pickAlertCard = useCallback(
     (card: StockEntryAlertCard, scroll = false) => {
@@ -1135,8 +1080,10 @@ export function EntryExitView({
       setActiveCardSource(isBfCard ? 'bearish_futures' : 'fno_scanner');
       setLocalModeOverride(card.mode);
       setLocalStrikeOverride(card.strikeKey);
+      const cardSignalSlot = card.signalSlot ?? null;
+      setLocalSignalSlotOverride(cardSignalSlot);
       const cachedMatch = intradayCacheRef.current.get(
-        `${card.displaySymbol.toUpperCase()}:${card.mode}:${activeSignalSlot}`
+        `${card.displaySymbol.toUpperCase()}:${card.mode}:${cardSignalSlot ?? inspectSignalSlot}`
       );
       if (cachedMatch) {
         setIntraday(cachedMatch.data);
@@ -1150,10 +1097,10 @@ export function EntryExitView({
         }
       }
     },
-    [onSelectSymbol, activeSignalSlot]
+    [onSelectSymbol, inspectSignalSlot]
   );
 
-  // Auto-select the first ready stock in the active strategy & slot
+  // Auto-select the first condition-satisfied stock in the active strategy
   useEffect(() => {
     if (activeStrategy === 'swing_screener') return;
     if (selectedSymbol || manualOverrideActive) return;
@@ -1168,9 +1115,11 @@ export function EntryExitView({
         setActiveCardSource(isBfFirst ? 'bearish_futures' : 'fno_scanner');
         setLocalModeOverride(first.mode);
         setLocalStrikeOverride(first.strikeKey);
+        setLocalSignalSlotOverride(first.signalSlot ?? null);
       }
     } else if (symbolToInspect) {
       setSymbolToInspect('');
+      setLocalSignalSlotOverride(null);
       setIntraday(null);
     }
   }, [
@@ -1196,10 +1145,16 @@ export function EntryExitView({
               Scanner
             </button>
             <span className="text-slate-300" aria-hidden="true">/</span>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight break-words">
               {activeStrategy === 'swing_screener'
                 ? activeSwingStock?.displaySymbol ?? 'Cash Swing Ready'
-                : intraday?.displaySymbol ?? (symbolToInspect || 'Select Strategy Stock')}
+                : intraday
+                ? `${intraday.displaySymbol}${
+                    (activeOptChart?.contract ?? intraday.entryPlan?.recommendedContract)
+                      ? ` ${activeOptChart?.contract ?? intraday.entryPlan?.recommendedContract}`
+                      : ''
+                  }`
+                : symbolToInspect || 'Select Strategy Stock'}
             </h2>
             {activeStrategy === 'swing_screener' && activeSwingStock?.sector && (
               <>
@@ -1209,8 +1164,11 @@ export function EntryExitView({
                 </span>
               </>
             )}
-            {activeStrategy !== 'swing_screener' && (intraday?.sectorConfirmation || matchedInFno?.sectorConfirmation) && (() => {
-              const hdrSc = intraday?.sectorConfirmation ?? matchedInFno?.sectorConfirmation;
+            {activeStrategy !== 'swing_screener' && (intraday?.sectorConfirmation || matchedInFno?.sectorConfirmation || matchedAllHourCandidate?.sectorConfirmation) && (() => {
+              const hdrSc =
+                intraday?.sectorConfirmation ??
+                matchedInFno?.sectorConfirmation ??
+                matchedAllHourCandidate?.sectorConfirmation;
               if (!hdrSc) return null;
               const pctText =
                 hdrSc.changePct !== null && hdrSc.changePct !== undefined
@@ -1230,7 +1188,7 @@ export function EntryExitView({
                         : 'text-slate-600'
                     }`}
                   >
-                    {formatTop3SectorLabel(hdrSc, hdrMode, intraday?.sector ?? matchedInFno?.sector, true)}
+                    {formatTop3SectorLabel(hdrSc, hdrMode, intraday?.sector ?? matchedInFno?.sector ?? matchedAllHourCandidate?.sector, true)}
                     {pctText && (
                       <span className="font-mono tabular-nums">{pctText}</span>
                     )}
@@ -1338,6 +1296,7 @@ export function EntryExitView({
               const fnoMode = scanData?.mode ?? scanMode;
               setLocalModeOverride(fnoMode);
               setLocalStrikeOverride(fnoMode === 'bullish' ? 'ce_next' : 'pe_next');
+              setLocalSignalSlotOverride(null);
             }}
             className={`px-2.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors text-center cursor-pointer ${
               activeStrategy === 'fno_scanner'
@@ -1345,7 +1304,7 @@ export function EntryExitView({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            F&amp;O Scanner ({fnoAllCards.length})
+            F&amp;O Scanner ({fnoTriggeredCards.length})
           </button>
 
           <button
@@ -1392,6 +1351,7 @@ export function EntryExitView({
                 setActiveCardSource(null);
                 setLocalModeOverride(null);
                 setLocalStrikeOverride(null);
+                setLocalSignalSlotOverride(null);
                 setSymbolToInspect(manualInput.trim().toUpperCase());
               }
             }}
@@ -1488,22 +1448,16 @@ export function EntryExitView({
         </div>
       )}
 
-      {/* STRATEGY 1: F&O SCANNER — COMPACT CHRONOLOGICAL TIMESTAMP QUEUE (1 STOCK INSPECTED BELOW) */}
+      {/* STRATEGY 1: F&O SCANNER — CONDITION-SATISFIED STOCKS ACROSS ALL 1H TIMEFRAMES */}
       {activeStrategy === 'fno_scanner' && (
         <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                F&amp;O Scanner Trigger Queue · {activeSignalSlot} Signal{' '}
-                {nextWaitSlotLabel ? `-> ${nextWaitSlotLabel}+ VWAP / Pivot Watch` : '(Closing Candle)'}{' '}
-                ({fnoAllCards.length} Stocks)
+                F&amp;O Scanner Qualified Queue · All 1H Timeframes ({fnoTriggeredCards.length} Ready)
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                {fnoTriggeredCards.length} of {fnoAllCards.length} triggered post-{activeSignalSlot} VWAP or Fib Pivot
-                {fnoWaitingCount > 0 && nextWaitSlotLabel
-                  ? ` · ${fnoWaitingCount} waiting for ${nextWaitSlotLabel}+`
-                  : ''}
-                {' · '}Sorted by trigger timestamp; full Entry &amp; Exit shown below for 1 stock at a time
+                Shows strictly condition-satisfied stocks across all 1-hour timeframes (09:15–14:15) chronologically · Waiting stocks stay in F&amp;O Scanner and move here automatically on alert
               </p>
             </div>
             {notifPerm === 'default' && (
@@ -1520,71 +1474,9 @@ export function EntryExitView({
           </div>
 
           <div className="p-4 space-y-3">
-            {/* All Stocks + Time-Wise Slot Filter Buttons */}
-            {(fnoSlotGroups.length > 0 || fnoAllCards.length > 0) && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedTimeSlot('all');
-                    setManualOverrideActive(false);
-                  }}
-                  className={`px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-md border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    resolvedFnoTimeSlot === 'all'
-                      ? 'bg-slate-900 border-slate-900 text-white'
-                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  All {activeSignalSlot} ({fnoAllCards.length})
-                </button>
-                {fnoSlotGroups.map((group) => {
-                  const isActive = resolvedFnoTimeSlot === group.slot;
-                  return (
-                    <button
-                      key={group.slot}
-                      type="button"
-                      onClick={() => {
-                        setSelectedTimeSlot(group.slot);
-                        setManualOverrideActive(false);
-                      }}
-                      className={`px-3.5 py-2 min-h-[40px] text-xs font-mono tabular-nums font-semibold rounded-md border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-slate-900 border-slate-900 text-white'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {group.slot} IST ({group.cards.length})
-                    </button>
-                  );
-                })}
-                {fnoWaitingCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedTimeSlot('waiting');
-                      setManualOverrideActive(false);
-                    }}
-                    className={`px-3.5 py-2 min-h-[40px] text-xs font-semibold rounded-md border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      resolvedFnoTimeSlot === 'waiting'
-                        ? 'bg-slate-900 border-slate-900 text-white'
-                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    Waiting ({fnoWaitingCount})
-                  </button>
-                )}
-              </div>
-            )}
-
-            {activeSignalSlot === '15:15' && fnoTriggeredCards.length === 0 && (
-              <div className="px-3.5 py-2 border border-amber-200 bg-amber-50/80 text-amber-900 rounded-md text-xs">
-                15:15 is the closing candle — select 09:15–14:15 in F&amp;O Scanner to inspect post-signal VWAP or Pivot entries.
-              </div>
-            )}
-
-            {(batchLoading || sharedFnoLoading) && fnoAllCards.length === 0 ? (
+            {(batchLoading || sharedFnoLoading) && fnoTriggeredCards.length === 0 ? (
               <div className="border border-slate-200 rounded-md divide-y divide-slate-200 bg-slate-50/40">
-                {results.slice(0, 4).map((r, i) => (
+                {(mergedFnoCandidates.length > 0 ? mergedFnoCandidates : results).slice(0, 4).map((r, i) => (
                   <div key={`${r.symbol}-${i}`} className="px-3.5 py-3 flex items-center justify-between gap-3">
                     <div className="h-3.5 w-32 bg-slate-200 rounded" />
                     <div className="h-3.5 w-20 bg-slate-200 rounded" />
@@ -1594,10 +1486,12 @@ export function EntryExitView({
             ) : visibleOptionCards.length === 0 ? (
               <div className="p-6 text-center space-y-1.5">
                 <div className="text-xs font-semibold text-slate-800">
-                  No F&amp;O Scanner stocks matched yet.
+                  No F&amp;O Scanner stocks have satisfied the 45° Option VWAP entry conditions yet.
                 </div>
                 <p className="text-xs text-slate-500 max-w-lg mx-auto">
-                  Run F&amp;O Scanner to load matched stocks and watch sequential post-signal VWAP or Fib Pivot entries.
+                  {mergedFnoCandidates.length > 0
+                    ? `${mergedFnoCandidates.length} scanner stocks across hourly timeframes are waiting in the F&O Scanner tab and will appear here automatically with an alert once Option VWAP ≥ +45° & touch conditions are met.`
+                    : 'Run F&O Scanner to monitor hourly signals and push condition-satisfied entries here automatically.'}
                 </p>
               </div>
             ) : (
@@ -1614,15 +1508,14 @@ export function EntryExitView({
                     sc?.changePct !== null && sc?.changePct !== undefined
                       ? ` ${sc.changePct >= 0 ? '+' : ''}${sc.changePct.toFixed(2)}%`
                       : '';
-                  const isWaiting = !card.touchedVwap;
-                  const timestampText = isWaiting
-                    ? batchLoading || sharedFnoLoading
-                      ? `Checking ${nextWaitSlotLabel ?? 'Next'}+`
-                      : nextWaitSlotLabel
-                      ? `Waiting ${nextWaitSlotLabel}+`
-                      : 'No Next Candle'
-                    : `${card.vwapHitAt ?? nextWaitSlotLabel ?? 'Live'} IST`;
-                  const sourceText = isWaiting ? '—' : (card.triggerSource ?? 'VWAP / Pivot');
+                  const timestampText = `${card.vwapHitAt ?? 'Live'} IST`;
+                  const optDeg = Math.max(
+                    card.optionAngleDeg ?? 0,
+                    card.optionBestAngleDeg ?? 0
+                  ) || card.optionAngleDeg || card.vwapAngleDeg || 0;
+                  const sourceText = `Sig ${card.signalSlot ?? activeSignalSlot} · ${
+                    card.triggerSource ?? 'Opt VWAP'
+                  } (${optDeg >= 0 ? '+' : ''}${optDeg.toFixed(1)}°)`;
 
                   return (
                     <div
@@ -1642,11 +1535,11 @@ export function EntryExitView({
                           : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0 sm:w-56 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0 sm:min-w-[260px] shrink-0">
                         <span className="text-xs font-mono tabular-nums text-slate-400 w-5 shrink-0">
                           {idx + 1}.
                         </span>
-                        <span className="font-bold text-xs sm:text-sm text-slate-900 truncate">
+                        <span className="font-bold text-xs sm:text-sm text-slate-900 font-mono tabular-nums break-words">
                           {card.displaySymbol} {card.contract}
                         </span>
                         <CopySymbolButton
@@ -1657,14 +1550,10 @@ export function EntryExitView({
                       </div>
 
                       <div className="flex items-center gap-3 min-w-0">
-                        <span
-                          className={`text-xs font-mono tabular-nums font-bold whitespace-nowrap ${
-                            isWaiting ? 'text-slate-500' : 'text-green-700'
-                          }`}
-                        >
+                        <span className="text-xs font-mono tabular-nums font-bold whitespace-nowrap text-green-700">
                           {timestampText}
                         </span>
-                        <span className="text-xs text-slate-700 font-medium whitespace-nowrap">
+                        <span className="text-xs text-slate-700 font-medium font-mono whitespace-nowrap">
                           {sourceText}
                         </span>
                       </div>
@@ -1792,11 +1681,11 @@ export function EntryExitView({
                         isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0 sm:w-56 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0 sm:min-w-[260px] shrink-0">
                         <span className="text-xs font-mono tabular-nums text-slate-400 w-5 shrink-0">
                           {idx + 1}.
                         </span>
-                        <span className="font-bold text-xs sm:text-sm text-slate-900 truncate">
+                        <span className="font-bold text-xs sm:text-sm text-slate-900 font-mono tabular-nums break-words">
                           {card.displaySymbol} {card.contract}
                         </span>
                         <CopySymbolButton
@@ -2113,7 +2002,7 @@ export function EntryExitView({
           <div
             id="option-vwap-fib-entry"
             ref={optionEntrySectionRef}
-            className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y lg:divide-y-0 lg:divide-x divide-slate-200 scroll-mt-40"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200 scroll-mt-40"
           >
             <div className="p-4">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -2154,8 +2043,11 @@ export function EntryExitView({
                     </span>
                   )
                 ) : (() => {
-                  const sigS = intraday.signalSlot ?? activeSignalSlot;
-                  const waitS = intraday.nextWaitSlot !== undefined ? intraday.nextWaitSlot : nextWaitSlotLabel;
+                  const sigS = intraday.signalSlot ?? inspectSignalSlot;
+                  const waitS =
+                    intraday.nextWaitSlot !== undefined
+                      ? intraday.nextWaitSlot
+                      : getNextWaitSlotLabel(sigS) ?? nextWaitSlotLabel;
                   const optT = activeOptChart?.vwapHitAt ?? null;
                   const optS = activeOptChart?.triggerSource ?? 'Option VWAP';
                   if (optT) {
@@ -2183,12 +2075,12 @@ export function EntryExitView({
               </div>
             </div>
 
-            <div className="p-4">
+            <div className="p-4 min-w-0">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Selected Strike &amp; Sector
               </div>
               <div className="flex flex-wrap items-center gap-2 mt-1">
-                <span className="text-xl sm:text-2xl font-semibold font-mono tabular-nums text-slate-900">
+                <span className="text-lg sm:text-xl font-bold font-mono tabular-nums text-slate-900 break-words">
                   {intraday.displaySymbol}{' '}
                   {activeOptChart?.contract ?? intraday.entryPlan.recommendedContract}
                 </span>
@@ -2499,7 +2391,7 @@ export function EntryExitView({
           {/* CHARTS FIRST: STRIKE SELECTOR + 1H OPTION CHART + 1H SPOT CHART */}
           <div className="space-y-4">
             <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-md overflow-x-auto max-w-full">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-md w-full lg:w-auto">
                 {(
                   [
                     ['ce_next', `${intraday.displaySymbol} ${intraday.entryPlan.nextAtmCeStrike} CE (Next-ATM)`],
@@ -2512,9 +2404,9 @@ export function EntryExitView({
                     key={key}
                     type="button"
                     onClick={() => setSelectedStrikeKey(key)}
-                    className={`px-3 py-2 min-h-[40px] text-xs font-mono font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-3 py-2 min-h-[40px] text-xs font-mono font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                       selectedStrikeKey === key
-                        ? 'bg-white text-slate-900 shadow-xs'
+                        ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-300 font-bold'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >

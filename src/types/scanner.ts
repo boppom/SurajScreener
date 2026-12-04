@@ -92,6 +92,16 @@ export interface RuleMeta {
   shortLabel: string;
 }
 
+export interface FnoAllHourCandidate {
+  symbol: string;
+  displaySymbol: string;
+  sector: string;
+  sectorConfirmation?: SectorConfirmation;
+  mode: ScanMode;
+  signalSlot: Exclude<CandleSlot, 'latest'> | string;
+  matchedSlots: string[];
+}
+
 export interface ScanResponse {
   scannedAt: string;
   mode: ScanMode;
@@ -108,6 +118,7 @@ export interface ScanResponse {
   rulesMeta: RuleMeta[];
   sectorSummary: SectorSummary;
   results: ScannedStock[];
+  allHourCandidates?: FnoAllHourCandidate[];
 }
 
 export interface IntradayBar {
@@ -405,6 +416,7 @@ export interface StockEntryAlertCard {
   entryReady?: boolean;
   entryTrigger?: 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
   signalSlot?: string;
+  matchedSlots?: string[];
   nextWaitSlot?: string | null;
   triggerSource?: string | null;
   spotTriggerSource?: string | null;
