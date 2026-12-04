@@ -51,7 +51,10 @@ function formatVolume(vol: number): string {
 }
 
 function isBfEntryReady(stock: BearishFuturesMatch): boolean {
-  return Boolean(stock.first1hLowBroken || stock.optFirst1hHighBroken || stock.entryReady);
+  const moveOk = stock.spotMove150Passed ?? stock.changePct <= -1.5;
+  return Boolean(
+    (stock.first1hLowBroken || stock.optFirst1hHighBroken || stock.entryReady) && moveOk
+  );
 }
 
 function formatBfTriggerBadge(
@@ -61,8 +64,12 @@ function formatBfTriggerBadge(
 ): string {
   const spotOk = Boolean(stock.first1hLowBroken);
   const optOk = Boolean(stock.optFirst1hHighBroken);
+  const moveOk = stock.spotMove150Passed ?? stock.changePct <= -1.5;
   const crossTime =
     stock.entryTriggeredAt ?? stock.first1hLowBrokenAt ?? stock.optFirst1hHighBrokenAt;
+  if ((spotOk || optOk) && !moveOk) {
+    return `Crossed ${crossTime ?? '—'} IST · Waiting ≤ -1.50% (Now ${stock.changePct.toFixed(2)}%)`;
+  }
   const isCur = isBearishCrossCurrent(
     crossTime,
     stock.sessionDate ?? fallbackDate,

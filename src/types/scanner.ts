@@ -98,6 +98,7 @@ export interface FnoAllHourCandidate {
   sector: string;
   sectorConfirmation?: SectorConfirmation;
   mode: ScanMode;
+  changePct?: number;
   signalSlot: Exclude<CandleSlot, 'latest'> | string;
   matchedSlots: string[];
 }
@@ -254,6 +255,10 @@ export interface IntradaySetupResponse {
   lastTradingDate?: string;
   lastTradingBarTime?: string;
   spotClose: number;
+  prevClose?: number;
+  spotChangePct?: number;
+  changePct?: number;
+  spotMove150Passed?: boolean;
   currentVwap: number;
   hvPct?: number;
   expiry?: {
@@ -427,6 +432,10 @@ export interface StockEntryAlertCard {
   spotVwapHitTimes?: string[];
   sessionDate: string;
   spotClose: number;
+  prevClose?: number;
+  spotChangePct?: number;
+  changePct?: number;
+  spotMove150Passed?: boolean;
   spotVwap: number;
   contract: string;
   strikeKey: OptionChartKey;
@@ -640,6 +649,7 @@ export interface BearishFuturesMatch {
   lastPrice: number;
   prevClose: number;
   changePct: number;
+  spotMove150Passed?: boolean;
   dailyLow: number;
   prevDailyLow: number;
   spotLowBroken: boolean;

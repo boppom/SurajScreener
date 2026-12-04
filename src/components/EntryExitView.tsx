@@ -99,6 +99,20 @@ function formatTop3SectorLabel(
     : `Not ${targetGroup} (${indexName})`;
 }
 
+const ENTRY_MOVE_PCT_THRESHOLD = 1.5;
+
+function passesEntryMove150(
+  changePct: number | null | undefined,
+  mode: ScanMode
+): boolean {
+  if (changePct === null || changePct === undefined || !Number.isFinite(changePct)) {
+    return false;
+  }
+  return mode === 'bearish'
+    ? changePct <= -ENTRY_MOVE_PCT_THRESHOLD
+    : changePct >= ENTRY_MOVE_PCT_THRESHOLD;
+}
+
 interface EntryExitViewProps {
   scanData: ScanResponse | null;
   sharedFnoAlerts?: StockEntryAlertCard[];
@@ -316,6 +330,10 @@ export function EntryExitView({
           : r.optFirst1hHighBroken
           ? `Opt 1H High > ₹${(r.optFirst1hHigh ?? 0).toFixed(2)}`
           : null;
+      const move150Ok = r.spotMove150Passed ?? passesEntryMove150(r.changePct, 'bearish');
+      const bfReadyStrict = Boolean(
+        (r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady) && move150Ok
+      );
       return {
         symbol: r.symbol,
         displaySymbol: r.displaySymbol,
@@ -333,7 +351,7 @@ export function EntryExitView({
         optFirst1hHigh: r.optFirst1hHigh ?? null,
         optFirst1hHighBroken: Boolean(r.optFirst1hHighBroken),
         optFirst1hHighBrokenAt: r.optFirst1hHighBrokenAt ?? null,
-        entryReady: Boolean(r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady),
+        entryReady: bfReadyStrict,
         entryTrigger:
           r.entryTrigger ??
           (r.first1hLowBroken && r.optFirst1hHighBroken
@@ -349,6 +367,10 @@ export function EntryExitView({
         spotVwapHitAt: null,
         sessionDate: r.sessionDate ?? bearishFuturesData?.lastTradingDate ?? '',
         spotClose: r.lastPrice,
+        prevClose: r.prevClose,
+        spotChangePct: r.changePct,
+        changePct: r.changePct,
+        spotMove150Passed: move150Ok,
         spotVwap: r.spotVwap ?? r.lastPrice,
         contract: r.atmPe.contract,
         strikeKey: 'pe_atm',
@@ -357,9 +379,9 @@ export function EntryExitView({
         expiryLabel: r.atmPe.expiryLabel,
         dteDays: r.atmPe.dteDays,
         rolledToNextExpiry: r.atmPe.rolledToNextExpiry,
-        touchedVwap: Boolean(r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady),
+        touchedVwap: bfReadyStrict,
         touchedOptionVwapOnly: Boolean(r.atmPe.touchedOptionVwap),
-        touched1015Vwap: Boolean(r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady),
+        touched1015Vwap: bfReadyStrict,
         touchedCurrentVwap: Boolean(r.atmPe.touchedOptionVwap),
         anglePassed: (r.vwapAngleDeg ?? 0) <= -45,
         vwapAngleDeg: r.vwapAngleDeg ?? 0,
@@ -542,7 +564,10 @@ export function EntryExitView({
                 : `fno_scanner:${a.signalSlot || activeSignalSlot}`
             }:${a.symbol}:${a.contract}`;
           const newlyTriggered = payload.alerts.filter((a) => {
-            if (!a.touchedVwap || hasAlertBeenReceived(sessionAlertKey(a))) return false;
+            const moveOk =
+              a.spotMove150Passed ??
+              passesEntryMove150(a.spotChangePct ?? a.changePct, a.mode);
+            if (!a.touchedVwap || !moveOk || hasAlertBeenReceived(sessionAlertKey(a))) return false;
             if (a.sourceScanner === 'bearish_futures') {
               const crossTime =
                 a.vwapHitAt ?? a.first1hLowBrokenAt ?? a.optFirst1hHighBrokenAt;
@@ -838,9 +863,18 @@ export function EntryExitView({
     const opt1hBroken = Boolean(matchedInBf?.optFirst1hHighBroken || optBreakBar);
     const opt1hBrokenAt = matchedInBf?.optFirst1hHighBrokenAt ?? optBreakBar?.hhmm ?? null;
 
+    const spotChgVal =
+      intraday.spotChangePct ??
+      intraday.changePct ??
+      matchedInBf?.changePct ??
+      matchedInFno?.changePct ??
+      null;
+    const move150Met =
+      intraday.spotMove150Passed ?? passesEntryMove150(spotChgVal, effectiveMode);
+
     const touchedNow = isActiveBfContext
-      ? spot1hBroken || opt1hBroken
-      : Boolean(fnoBestHit);
+      ? (spot1hBroken || opt1hBroken) && move150Met
+      : Boolean(fnoBestHit) && move150Met;
     if (!touchedNow) {
       setVwapTouchAlertLabel(null);
       return;
@@ -993,17 +1027,25 @@ export function EntryExitView({
     return localFno;
   }, [sharedFnoAlerts, batchAlerts]);
 
-  // Entry & Exit shows STRICTLY condition-satisfied F&O stocks across ALL 1H timeframes chronologically
+  // Entry & Exit shows STRICTLY condition-satisfied F&O stocks across ALL 1H timeframes chronologically (+ >= +1.50% Bullish / <= -1.50% Bearish)
   const fnoTriggeredCards = useMemo<StockEntryAlertCard[]>(() => {
     const metaBySym = new Map(results.map((r) => [r.displaySymbol, r]));
     const candBySym = new Map(allHourCandidates.map((c) => [c.displaySymbol, c]));
     return effectiveFnoAlerts
-      .filter((a) => Boolean(a.touchedVwap))
       .map((card) => {
         const stockMeta = metaBySym.get(card.displaySymbol);
         const candMeta = candBySym.get(card.displaySymbol);
+        const chgPct =
+          card.spotChangePct ?? card.changePct ?? stockMeta?.changePct ?? candMeta?.changePct;
+        const move150Ok =
+          chgPct !== undefined && chgPct !== null
+            ? passesEntryMove150(chgPct, card.mode)
+            : Boolean(card.spotMove150Passed);
         return {
           ...card,
+          changePct: chgPct,
+          spotChangePct: chgPct,
+          spotMove150Passed: move150Ok,
           signalSlot: card.signalSlot ?? candMeta?.signalSlot ?? activeSignalSlot,
           matchedSlots: card.matchedSlots ?? candMeta?.matchedSlots,
           sector: card.sector ?? stockMeta?.sector ?? candMeta?.sector,
@@ -1011,6 +1053,7 @@ export function EntryExitView({
             card.sectorConfirmation ?? stockMeta?.sectorConfirmation ?? candMeta?.sectorConfirmation,
         };
       })
+      .filter((card) => Boolean(card.touchedVwap && card.spotMove150Passed))
       .sort((a, b) => {
         const tA = a.vwapHitAt || '99:99';
         const tB = b.vwapHitAt || '99:99';
@@ -1024,19 +1067,35 @@ export function EntryExitView({
   }, [effectiveFnoAlerts, results, allHourCandidates, activeSignalSlot]);
 
   const bfTriggeredCards = useMemo(() => {
+    const bfMetaMap = new Map(bfResults.map((b) => [b.displaySymbol, b]));
     const refreshedBfMap = new Map(
       batchAlerts
         .filter((a) => a.sourceScanner === 'bearish_futures')
         .map((a) => [a.displaySymbol, a])
     );
     return bfDerivedAlerts
-      .map((card) => refreshedBfMap.get(card.displaySymbol) ?? card)
+      .map((card) => {
+        const refreshed = refreshedBfMap.get(card.displaySymbol) ?? card;
+        const bfMeta = bfMetaMap.get(card.displaySymbol);
+        const chgPct = refreshed.spotChangePct ?? refreshed.changePct ?? bfMeta?.changePct;
+        const move150Ok =
+          chgPct !== undefined && chgPct !== null
+            ? passesEntryMove150(chgPct, 'bearish')
+            : Boolean(refreshed.spotMove150Passed);
+        return {
+          ...refreshed,
+          changePct: chgPct,
+          spotChangePct: chgPct,
+          spotMove150Passed: move150Ok,
+        };
+      })
       .filter((card) =>
         Boolean(
-          card.first1hLowBroken ||
+          (card.first1hLowBroken ||
             card.optFirst1hHighBroken ||
             card.entryReady ||
-            card.touchedVwap
+            card.touchedVwap) &&
+            card.spotMove150Passed
         )
       )
       .sort((a, b) => {
@@ -1045,7 +1104,7 @@ export function EntryExitView({
         if (tA !== tB) return tA.localeCompare(tB);
         return a.displaySymbol.localeCompare(b.displaySymbol);
       });
-  }, [batchAlerts, bfDerivedAlerts]);
+  }, [batchAlerts, bfDerivedAlerts, bfResults]);
 
   const readySwingStocks = useMemo<SwingStockMatch[]>(() => {
     return swingResults.filter(
@@ -1457,7 +1516,7 @@ export function EntryExitView({
                 F&amp;O Scanner Qualified Queue · All 1H Timeframes ({fnoTriggeredCards.length} Ready)
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                Shows strictly condition-satisfied stocks across all 1-hour timeframes (09:15–14:15) chronologically · Waiting stocks stay in F&amp;O Scanner and move here automatically on alert
+                Shows strictly condition-satisfied stocks across all 1-hour timeframes (09:15–14:15) with ≥ +1.50% (Bullish) / ≤ -1.50% (Bearish) move · Waiting stocks stay in F&amp;O Scanner
               </p>
             </div>
             {notifPerm === 'default' && (
@@ -1486,11 +1545,11 @@ export function EntryExitView({
             ) : visibleOptionCards.length === 0 ? (
               <div className="p-6 text-center space-y-1.5">
                 <div className="text-xs font-semibold text-slate-800">
-                  No F&amp;O Scanner stocks have satisfied the 45° Option VWAP entry conditions yet.
+                  No F&amp;O Scanner stocks have satisfied the 45° Option VWAP and ±1.50% stock move conditions yet.
                 </div>
                 <p className="text-xs text-slate-500 max-w-lg mx-auto">
                   {mergedFnoCandidates.length > 0
-                    ? `${mergedFnoCandidates.length} scanner stocks across hourly timeframes are waiting in the F&O Scanner tab and will appear here automatically with an alert once Option VWAP ≥ +45° & touch conditions are met.`
+                    ? `${mergedFnoCandidates.length} scanner stocks across hourly timeframes are waiting in F&O Scanner and will appear here automatically once Option VWAP ≥ +45° & touch plus ≥ +1.50% (Bullish) / ≤ -1.50% (Bearish) move are met.`
                     : 'Run F&O Scanner to monitor hourly signals and push condition-satisfied entries here automatically.'}
                 </p>
               </div>
@@ -1550,6 +1609,16 @@ export function EntryExitView({
                       </div>
 
                       <div className="flex items-center gap-3 min-w-0">
+                        {card.changePct !== undefined && card.changePct !== null && (
+                          <span
+                            className={`text-xs font-mono tabular-nums font-bold whitespace-nowrap ${
+                              card.changePct >= 0 ? 'text-green-700' : 'text-red-700'
+                            }`}
+                          >
+                            {card.changePct >= 0 ? '+' : ''}
+                            {card.changePct.toFixed(2)}%
+                          </span>
+                        )}
                         <span className="text-xs font-mono tabular-nums font-bold whitespace-nowrap text-green-700">
                           {timestampText}
                         </span>
@@ -1591,7 +1660,7 @@ export function EntryExitView({
                 Bearish Futures Qualified Queue · 1st 1H Cross ({bfTriggeredCards.length} Ready)
               </h3>
               <p className="text-xs text-slate-600 mt-0.5">
-                Stocks qualify after Spot 1st 1H Low or Option 1st 1H High crosses (10:15+) · Alerts fire only for current crosses (within 1 hour); older morning crosses do not re-alert
+                Stocks qualify after Spot 1st 1H Low or Option 1st 1H High crosses (10:15+) AND stock is ≤ -1.50% down · Alerts fire only for current crosses (within 1 hour); older morning crosses do not re-alert
               </p>
             </div>
             {onRunBearishFutures && (
@@ -1618,7 +1687,7 @@ export function EntryExitView({
                   Bearish Futures runs manually when you need it
                 </div>
                 <p className="text-xs text-slate-600 max-w-md mx-auto">
-                  Tap Scan Bearish Futures to monitor NSE Futures and qualify stocks once they cross the 1st 1H candle Low or Option 1st 1H High.
+                  Tap Scan Bearish Futures to monitor NSE Futures and qualify stocks once they cross the 1st 1H candle Low or Option 1st 1H High and drop ≤ -1.50%.
                 </p>
               </div>
             ) : bearishFuturesLoading && !bearishFuturesData ? (
@@ -1628,10 +1697,10 @@ export function EntryExitView({
             ) : visibleOptionCards.length === 0 ? (
               <div className="p-6 text-center space-y-1.5">
                 <div className="text-xs font-semibold text-slate-800">
-                  No Bearish Futures stocks have crossed Spot 1st 1H Low or Option 1st 1H High yet.
+                  No Bearish Futures stocks have satisfied the 1st 1H Cross &amp; ≤ -1.50% move yet.
                 </div>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  {bfResults.length} stocks matched the Bearish Futures scanner and are being watched for a 1st 1H Low/High cross.
+                  {bfResults.length} stocks matched the Bearish Futures scanner and are being watched for a 1st 1H Low/High cross with ≥ 1.50% fall.
                 </p>
               </div>
             ) : (
@@ -1696,6 +1765,13 @@ export function EntryExitView({
                       </div>
 
                       <div className="flex items-center gap-3 min-w-0">
+                        {(card.changePct ?? bfMeta?.changePct) !== undefined &&
+                          (card.changePct ?? bfMeta?.changePct) !== null && (
+                            <span className="text-xs font-mono tabular-nums font-bold whitespace-nowrap text-red-700">
+                              {(card.changePct ?? bfMeta!.changePct) >= 0 ? '+' : ''}
+                              {(card.changePct ?? bfMeta!.changePct).toFixed(2)}%
+                            </span>
+                          )}
                         <span
                           className={`text-xs font-mono tabular-nums font-bold whitespace-nowrap ${
                             isCurrentCross ? 'text-red-700' : 'text-slate-500'
@@ -2200,18 +2276,37 @@ export function EntryExitView({
             );
             const spotSlHeld = !intraday.spotStopLoss?.brokenOnLastClose;
             const slConditionMet = optSlHeld && spotSlHeld;
+            const spotChgVal =
+              intraday.spotChangePct ??
+              intraday.changePct ??
+              matchedInBf?.changePct ??
+              matchedInFno?.changePct ??
+              null;
+            const move150Met =
+              intraday.spotMove150Passed ?? passesEntryMove150(spotChgVal, effectiveMode);
             const sectorConfirmed = Boolean(intraday.sectorConfirmation?.confirmed);
             const buyReadyNow = Boolean(
               intraday.optionsAvailable !== false &&
                 opt45Met &&
                 priceOn45Vwap &&
-                slConditionMet
+                slConditionMet &&
+                move150Met
             );
 
             const waitReasons: string[] = [];
             if (intraday.optionsAvailable === false) {
               waitReasons.push(`${intraday.displaySymbol} is not in NSE F&O options`);
             } else {
+              if (!move150Met) {
+                const reqDirText = isBullish ? '≥ +1.50%' : '≤ -1.50%';
+                const curChgText =
+                  spotChgVal !== null
+                    ? `${spotChgVal >= 0 ? '+' : ''}${spotChgVal.toFixed(2)}%`
+                    : 'unavailable';
+                waitReasons.push(
+                  `Stock 1D move is ${curChgText} (needs ${reqDirText} for Entry & Exit)`
+                );
+              }
               if (!opt45Met) {
                 waitReasons.push(
                   `Option VWAP angle is ${optAngleCur >= 0 ? '+' : ''}${optAngleCur.toFixed(1)}° (needs ≥ +45° upward slope)`
@@ -2253,11 +2348,13 @@ export function EntryExitView({
                   >
                     {buyReadyNow
                       ? 'BUY READY ON 45° OPTION VWAP'
+                      : !move150Met
+                      ? `NEEDS ${isBullish ? '≥ +1.50%' : '≤ -1.50%'} MOVE`
                       : 'WAIT FOR 45° VWAP CONDITION'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs">
                   {/* 1. Option VWAP 45-degree Slope */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
@@ -2343,11 +2440,43 @@ export function EntryExitView({
                     </div>
                   </div>
 
-                  {/* 4. Top 3 Sector Gainer/Loser */}
+                  {/* 4. Stock 1.50% Move Filter */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                        4. Top 3 Sector
+                        4. Stock Move ±1.50%
+                      </span>
+                      <span
+                        className={`font-mono font-bold text-[11px] ${
+                          move150Met ? 'text-green-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {move150Met ? 'MET' : 'WAIT'}
+                      </span>
+                    </div>
+                    <div
+                      className={`text-base font-mono tabular-nums font-bold ${
+                        move150Met
+                          ? isBullish
+                            ? 'text-green-700'
+                            : 'text-red-700'
+                          : 'text-slate-900'
+                      }`}
+                    >
+                      {spotChgVal !== null
+                        ? `${spotChgVal >= 0 ? '+' : ''}${spotChgVal.toFixed(2)}%`
+                        : '—'}
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600">
+                      Req {isBullish ? '≥ +1.50% (Bullish)' : '≤ -1.50% (Bearish)'}
+                    </div>
+                  </div>
+
+                  {/* 5. Top 3 Sector Gainer/Loser */}
+                  <div className="p-3.5 sm:p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                        5. Top 3 Sector
                       </span>
                       <span
                         className={`font-mono font-bold text-[11px] ${

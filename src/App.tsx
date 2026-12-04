@@ -473,7 +473,13 @@ export default function App() {
     (bfPayload: BearishFuturesResponse) => {
       const sessionDay = bfPayload.lastTradingDate || new Date().toISOString().slice(0, 10);
       const ready = bfPayload.results
-        .filter((r) => Boolean(r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady))
+        .filter((r) =>
+          Boolean(
+            (r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady) &&
+              r.changePct <= -1.5 &&
+              r.spotMove150Passed !== false
+          )
+        )
         .filter((r) => {
           const crossTime =
             r.entryTriggeredAt || r.first1hLowBrokenAt || r.optFirst1hHighBrokenAt;
@@ -642,6 +648,7 @@ export default function App() {
         symbol: string;
         displaySymbol: string;
         mode: ScanMode;
+        changePct?: number;
         signalSlot: string;
         matchedSlots: string[];
         sector: string;
@@ -654,6 +661,7 @@ export default function App() {
         symbol: r.symbol,
         displaySymbol: r.displaySymbol,
         mode: r.mode,
+        changePct: r.changePct,
         signalSlot: activeSignalSlot,
         matchedSlots: [activeSignalSlot],
         sector: r.sector,
@@ -667,6 +675,7 @@ export default function App() {
         symbol: c.symbol,
         displaySymbol: c.displaySymbol,
         mode: c.mode,
+        changePct: c.changePct ?? existing?.changePct,
         signalSlot: c.signalSlot || existing?.signalSlot || activeSignalSlot,
         matchedSlots: c.matchedSlots?.length ? c.matchedSlots : existing?.matchedSlots ?? [activeSignalSlot],
         sector: c.sector || existing?.sector || 'F&O',
@@ -746,8 +755,20 @@ export default function App() {
         const enrichedAlerts = payload.alerts
           .map((a) => {
             const meta = scanBySym.get(a.displaySymbol);
+            const chgPct = a.spotChangePct ?? a.changePct ?? meta?.changePct;
+            const moveOk =
+              chgPct !== undefined && chgPct !== null
+                ? a.mode === 'bearish'
+                  ? chgPct <= -1.5
+                  : chgPct >= 1.5
+                : Boolean(a.spotMove150Passed);
             return {
               ...a,
+              changePct: chgPct,
+              spotChangePct: chgPct,
+              spotMove150Passed: moveOk,
+              touchedVwap: Boolean(a.touchedVwap && moveOk),
+              entryReady: Boolean((a.entryReady ?? a.touchedVwap) && moveOk),
               signalSlot: a.signalSlot ?? meta?.signalSlot ?? activeSignalSlot,
               matchedSlots: a.matchedSlots ?? meta?.matchedSlots,
               sector: a.sector ?? meta?.sector,
@@ -768,7 +789,7 @@ export default function App() {
         const sessionAlertKey = (a: StockEntryAlertCard) =>
           `entry:${a.sessionDate || sessionDay}:fno_scanner:${a.signalSlot || activeSignalSlot}:${a.symbol}:${a.contract}`;
         const newlyTriggered = enrichedAlerts.filter(
-          (a) => a.touchedVwap && !hasAlertBeenReceived(sessionAlertKey(a))
+          (a) => a.touchedVwap && a.spotMove150Passed !== false && !hasAlertBeenReceived(sessionAlertKey(a))
         );
         if (newlyTriggered.length > 0) {
           markAlertsReceived(newlyTriggered.map(sessionAlertKey));
@@ -906,9 +927,16 @@ export default function App() {
           const updatedResults = prev.results.map((r) => {
             const a = alertBySym.get(r.displaySymbol);
             if (!a) return r;
-            const entryReady = Boolean(a.first1hLowBroken || a.optFirst1hHighBroken || a.entryReady);
+            const nextChgPct = a.spotChangePct ?? a.changePct ?? r.changePct;
+            const moveOk = a.spotMove150Passed ?? nextChgPct <= -1.5;
+            const entryReady = Boolean(
+              (a.first1hLowBroken || a.optFirst1hHighBroken || a.entryReady) && moveOk
+            );
             return {
               ...r,
+              lastPrice: a.spotClose ?? r.lastPrice,
+              changePct: nextChgPct,
+              spotMove150Passed: moveOk,
               first1hLowBroken: Boolean(a.first1hLowBroken),
               first1hLowBrokenAt: a.first1hLowBrokenAt ?? r.first1hLowBrokenAt,
               optFirst1hHighBroken: Boolean(a.optFirst1hHighBroken),
@@ -1829,6 +1857,8 @@ export default function App() {
                                       ? `Entered ${alertInfo?.vwapHitAt ?? 'Live'} IST (${alertInfo?.triggerSource ?? 'Opt VWAP'})`
                                       : fnoBatchLoading && !alertInfo
                                       ? 'Checking Opt 45° VWAP...'
+                                      : alertInfo?.touchedOptionVwapOnly && alertInfo?.spotMove150Passed === false
+                                      ? `Waiting ${stock.mode === 'bearish' ? '≤ -1.50%' : '≥ +1.50%'} (Now ${stock.changePct >= 0 ? '+' : ''}${stock.changePct.toFixed(2)}%)`
                                       : `Waiting ${alertInfo?.nextWaitSlot ?? 'Next'}+ (Opt ${waitOptAngle >= 0 ? '+' : ''}${waitOptAngle.toFixed(0)}°)`}
                                   </span>
                                   <span className="inline-flex items-center gap-0.5 font-semibold text-blue-600 shrink-0">
@@ -2004,12 +2034,16 @@ export default function App() {
                                             ? `Entered ${alertInfo?.vwapHitAt ?? 'Live'} IST`
                                             : fnoBatchLoading && !alertInfo
                                             ? 'Checking...'
+                                            : alertInfo?.touchedOptionVwapOnly && alertInfo?.spotMove150Passed === false
+                                            ? `Waiting ${stock.mode === 'bearish' ? '≤ -1.50%' : '≥ +1.50%'}`
                                             : `Waiting ${alertInfo?.nextWaitSlot ?? 'Next'}+`}
                                           <ChevronRight className="w-3.5 h-3.5" />
                                         </span>
                                         <span className="text-[10px] font-mono text-slate-500">
                                           {isEntered
                                             ? `${alertInfo?.contract ?? ''} · ${alertInfo?.triggerSource ?? 'Opt VWAP'}`
+                                            : alertInfo?.touchedOptionVwapOnly && alertInfo?.spotMove150Passed === false
+                                            ? `Opt Hit · Stock ${stock.changePct >= 0 ? '+' : ''}${stock.changePct.toFixed(2)}%`
                                             : alertInfo
                                             ? `Opt ${waitOptAngle >= 0 ? '+' : ''}${waitOptAngle.toFixed(1)}° (Req ≥45°)`
                                             : stock.entryPlan?.recommendedContract ?? ''}

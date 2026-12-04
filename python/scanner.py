@@ -2580,11 +2580,17 @@ def _evaluate_symbol_impl(
             if s_snap and s_snap["allPassed"]:
                 matched_slots.append(s_slot)
         if matched_slots:
+            latest_chg_pct = 0.0
+            if len(daily_enriched_latest) >= 2 and daily_enriched_latest[-2]["close"]:
+                prev_c_val = float(daily_enriched_latest[-2]["close"])
+                cur_c_val = float(daily_enriched_latest[-1]["close"])
+                latest_chg_pct = round(((cur_c_val - prev_c_val) / prev_c_val) * 100.0, 2)
             all_slots_cand = {
                 "symbol": symbol,
                 "displaySymbol": display_name(symbol),
                 "sector": sector,
                 "mode": mode,
+                "changePct": latest_chg_pct,
                 "signalSlot": matched_slots[0],
                 "matchedSlots": matched_slots,
             }
@@ -2696,6 +2702,13 @@ def _touches_level(bar: Dict[str, Any], level: float, tol_pct: float = 0.45) -> 
         return True
     dist_pct = min(abs(bar["low"] - level), abs(bar["high"] - level), abs(bar["close"] - level)) / level * 100.0
     return dist_pct <= tol_pct
+
+
+ENTRY_MOVE_PCT_THRESHOLD = 1.50
+
+
+def _passes_entry_move_150(change_pct: float, mode: str) -> bool:
+    return (change_pct <= -ENTRY_MOVE_PCT_THRESHOLD) if mode == "bearish" else (change_pct >= ENTRY_MOVE_PCT_THRESHOLD)
 
 
 def evaluate_hourly_vwap_pivot(
@@ -2983,6 +2996,9 @@ def evaluate_hourly_vwap_pivot(
     raw_sector = SYMBOL_TO_RAW_SECTOR.get(sym, "Custom")
     sector_conf = compute_sector_confirmation(sym, raw_sector, mode, sector_summary)
     mkt_status = get_market_status(use_cache=use_cache, fallback_date=latest_date, fallback_bar_time=last_bar["time"])
+    prev_close_val = round(float(prev_daily["close"]), 2) if prev_daily and prev_daily.get("close") else 0.0
+    spot_change_pct = round(((spot_close - prev_close_val) / prev_close_val) * 100.0, 2) if prev_close_val else 0.0
+    spot_move_150_ok = _passes_entry_move_150(spot_change_pct, mode)
 
     return {
         "symbol": sym,
@@ -2999,6 +3015,10 @@ def evaluate_hourly_vwap_pivot(
         "lastTradingDate": mkt_status["lastTradingDate"],
         "lastTradingBarTime": mkt_status["lastTradingBarTime"],
         "spotClose": spot_close,
+        "prevClose": prev_close_val,
+        "spotChangePct": spot_change_pct,
+        "changePct": spot_change_pct,
+        "spotMove150Passed": spot_move_150_ok,
         "currentVwap": current_vwap,
         "hvPct": round(hv * 100.0, 1),
         "entryPlan": entry_plan,
@@ -3706,17 +3726,20 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 spot_vwap_hit_at = spot_candle_info.get("vwapHitAt")
                 spot_trig_src = spot_candle_info.get("triggerSource")
 
-                # F&O Scanner entry requires ALL Option Chart conditions:
+                # F&O Scanner entry requires ALL Option Chart + Stock Move conditions:
                 # 1) Post-signal Option VWAP or Fib Support Pivot touch,
                 # 2) Option VWAP >= 45 degree slope,
-                # 3) Option 09:15 Low SL and Spot SL intact.
+                # 3) Option 09:15 Low SL and Spot SL intact,
+                # 4) Stock move >= +1.50% (Bullish) or <= -1.50% (Bearish).
+                spot_chg_pct = float(setup.get("spotChangePct") or 0.0)
+                move_150_ok = _passes_entry_move_150(spot_chg_pct, mode)
                 touched_vwap = bool(opt_hit_at)
                 vwap_hit_at = str(opt_hit_at) if opt_hit_at else None
                 trigger_source = str(opt_trig_src or "Option VWAP") if opt_hit_at else None
                 opt_ang_passed = bool(oc.get("vwapAngle45Passed"))
                 opt_sl_intact = bool(oc.get("slIntact", True))
                 spot_sl_broken = bool((setup.get("spotStopLoss") or {}).get("brokenOnLastClose", False))
-                opt_buy_ready_strict = bool(oc.get("optionBuyReady")) and not spot_sl_broken
+                opt_buy_ready_strict = bool(oc.get("optionBuyReady")) and not spot_sl_broken and move_150_ok
 
                 bars_1h = setup.get("bars") or []
                 if src == "bearish_futures":
@@ -3736,8 +3759,8 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     opt_first_1h_high_broken_at = bf_cross["optFirst1hHighBrokenAt"]
                     bf_entry_trigger = bf_cross["entryTrigger"]
                     bf_entry_at = bf_cross["entryTriggeredAt"]
-                    triggered = bool(bf_cross["entryReady"])
-                    if triggered:
+                    triggered = bool(bf_cross["entryReady"] and move_150_ok)
+                    if bf_cross["entryReady"]:
                         vwap_hit_at = bf_entry_at
                         if bf_entry_trigger == "BOTH":
                             trigger_source = "Spot 1H Low & Opt 1H High"
@@ -3754,7 +3777,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     opt_first_1h_high_broken = False
                     opt_first_1h_high_broken_at = None
                     bf_entry_trigger = None
-                    triggered = bool(touched_vwap and opt_ang_passed and opt_sl_intact and not spot_sl_broken)
+                    triggered = bool(touched_vwap and opt_ang_passed and opt_sl_intact and not spot_sl_broken and move_150_ok)
 
                 spot_low_broken = bool(task.get("spotLowBroken"))
 
@@ -3834,6 +3857,10 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     "spotVwapHitTimes": (setup.get("candle1015") or {}).get("vwapHitTimes") or [],
                     "sessionDate": setup["sessionDate"],
                     "spotClose": setup["spotClose"],
+                    "prevClose": setup.get("prevClose"),
+                    "spotChangePct": spot_chg_pct,
+                    "changePct": spot_chg_pct,
+                    "spotMove150Passed": move_150_ok,
                     "spotVwap": setup["currentVwap"],
                     "contract": oc["contract"],
                     "strikeKey": strike_key,
@@ -4881,6 +4908,7 @@ def evaluate_bearish_futures_stock(
     )
     prev_close_val = float(d_prev["close"])
     change_pct = round(((live_spot - prev_close_val) / prev_close_val) * 100.0, 2) if prev_close_val else 0.0
+    bf_move_150_ok = _passes_entry_move_150(change_pct, "bearish")
 
     hv_val = float(setup.get("hvPct", 28.0)) / 100.0
     bf_plan = build_bearish_breakout_option_plan(
@@ -4902,6 +4930,7 @@ def evaluate_bearish_futures_stock(
         "lastPrice": round(live_spot, 2),
         "prevClose": round(prev_close_val, 2),
         "changePct": change_pct,
+        "spotMove150Passed": bf_move_150_ok,
         "dailyLow": round(daily_low, 2),
         "prevDailyLow": prev_spot_low,
         "spotLowBroken": True,
@@ -4912,7 +4941,7 @@ def evaluate_bearish_futures_stock(
         "optFirst1hHigh": opt_first_1h_high,
         "optFirst1hHighBroken": opt_first_1h_high_broken,
         "optFirst1hHighBrokenAt": opt_first_1h_high_broken_at,
-        "entryReady": bf_entry_ready,
+        "entryReady": bool(bf_entry_ready and bf_move_150_ok),
         "entryTrigger": bf_entry_trigger,
         "entryTriggeredAt": bf_entry_at,
         "spotCloseBelowPrevLow": round(live_spot, 2) < prev_spot_low,
