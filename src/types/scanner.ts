@@ -338,6 +338,20 @@ export interface BacktestTrade {
 
 export type BacktestStrategy = 'fno_scanner' | 'bearish_futures';
 
+export interface BacktestPeriodSummary {
+  month?: string;
+  year?: string;
+  label: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  returnPct: number;
+  profitValue: number;
+  lossValue: number;
+  netPnlValue: number;
+}
+
 export interface BacktestResponse {
   strategy?: BacktestStrategy;
   mode: ScanMode;
@@ -362,6 +376,8 @@ export interface BacktestResponse {
   avgWinValue?: number;
   avgLossValue?: number;
   maxDrawdownValue?: number;
+  monthlyBreakdown?: BacktestPeriodSummary[];
+  yearlyBreakdown?: BacktestPeriodSummary[];
   durationMs: number;
   trades: BacktestTrade[];
 }

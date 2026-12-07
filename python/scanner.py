@@ -1422,16 +1422,34 @@ NSE_LOT_SIZES: Dict[str, int] = {
 }
 
 
+_LIVE_NSE_LOT_MEM: Dict[str, Any] = {"ts": 0.0, "data": None}
+
+
 def fetch_live_nse_fno_lot_map(use_cache: bool = True) -> Dict[str, int]:
     """
     Fetch active NSE F&O symbols and official contract lot sizes from NSE fo_mktlots.csv.
     Automatically excludes equities removed from F&O (e.g. CYIENT) and includes newly added ones.
     """
+    now_ts = time.time()
+    mem_data = _LIVE_NSE_LOT_MEM.get("data")
+    if use_cache and isinstance(mem_data, dict):
+        mem_ttl = 21600.0 if len(mem_data) > 50 else 600.0
+        if (now_ts - float(_LIVE_NSE_LOT_MEM.get("ts") or 0.0)) < mem_ttl:
+            return mem_data
+
     cache_key = "live_nse_fno_lots_v1"
     if use_cache:
         cached = _read_cache(cache_key, ttl_seconds=21600)
         if cached and isinstance(cached, dict) and len(cached) > 50:
-            return {str(k): int(v) for k, v in cached.items() if int(v) > 0}
+            parsed = {str(k): int(v) for k, v in cached.items() if int(v) > 0}
+            _LIVE_NSE_LOT_MEM["ts"] = now_ts
+            _LIVE_NSE_LOT_MEM["data"] = parsed
+            return parsed
+        neg_cached = _read_cache("live_nse_fno_lots_neg_v1", ttl_seconds=600)
+        if isinstance(neg_cached, dict) and neg_cached.get("_empty"):
+            _LIVE_NSE_LOT_MEM["ts"] = now_ts
+            _LIVE_NSE_LOT_MEM["data"] = {}
+            return {}
 
     lot_map: Dict[str, int] = {}
     try:
@@ -1442,7 +1460,7 @@ def fetch_live_nse_fno_lot_map(use_cache: bool = True) -> Dict[str, int]:
                 "Accept": "text/csv,*/*",
             },
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=6) as resp:
             txt = resp.read().decode("utf-8", "ignore")
         for line in txt.splitlines()[1:]:
             parts = [p.strip() for p in line.split(",")]
@@ -1465,9 +1483,14 @@ def fetch_live_nse_fno_lot_map(use_cache: bool = True) -> Dict[str, int]:
                     lot_map[norm_sym] = lot_val
         if len(lot_map) > 50:
             _write_cache(cache_key, lot_map)
+            _LIVE_NSE_LOT_MEM["ts"] = now_ts
+            _LIVE_NSE_LOT_MEM["data"] = lot_map
             return lot_map
     except Exception:
         pass
+    _write_cache("live_nse_fno_lots_neg_v1", {"_empty": True})
+    _LIVE_NSE_LOT_MEM["ts"] = now_ts
+    _LIVE_NSE_LOT_MEM["data"] = {}
     return lot_map
 
 
@@ -3181,39 +3204,23 @@ def _backtest_single_symbol(
         prev_daily_window = daily_bars[max(0, d_ptr - 90) : d_ptr]
         prev_daily = prev_daily_window[-1]
         prev_close = float(prev_daily["close"])
+        rng_est = max(1.0, abs(float(prev_daily["high"]) - float(prev_daily["low"])))
         pivots = compute_fibonacci_pivots(prev_daily["high"], prev_daily["low"], prev_close)
 
         vwap_day_bars = compute_vwap_with_angle(day_bars)
 
-        # Look for first valid 1H entry >= 10:15
+        # Stage 1: Find the first completed 1H candle (09:15..14:15) passing all 14 Daily + 1H rules
+        signal_idx: Optional[int] = None
+        signal_time: Optional[str] = None
         for i, bar in enumerate(vwap_day_bars):
-            if bar["hhmm"] < "10:15" or bar["hhmm"] >= "15:15":
-                continue
-
-            if require_move_150 and prev_close > 0:
-                spot_chg_pct = ((float(bar["close"]) - prev_close) / prev_close) * 100.0
-                if is_bullish and spot_chg_pct < 1.5:
-                    continue
-                if not is_bullish and spot_chg_pct > -1.5:
-                    continue
-
-            # Check VWAP angle (>= +45 for bullish, <= -45 for bearish) early
-            if require_vwap_angle:
-                if is_bullish and bar["vwapAngleDeg"] < 45.0:
-                    continue
-                if not is_bullish and bar["vwapAngleDeg"] > -45.0:
-                    continue
-
-            # Check VWAP touch early
-            touched_vwap = _touches_level(bar, bar["vwap"], 0.6)
-            if require_vwap_touch and not touched_vwap:
+            if bar["hhmm"] < "09:15" or bar["hhmm"] >= "15:15":
                 continue
 
             global_h_idx = ts_to_h_idx.get(bar["ts"], -1)
             if global_h_idx < 21:
                 continue
 
-            # O(1) fast check on 1H SMA(20), 1H RSI(14), and 5-bar highs/lows before daily enrich
+            # O(1) fast pre-filter on 1H SMA(20), 1H RSI(14), and 5-bar highs/lows
             h_cur = hourly_enriched_full[global_h_idx]
             if h_cur["sma"] is None or h_cur["rsi"] is None:
                 continue
@@ -3235,52 +3242,180 @@ def _backtest_single_symbol(
             d_enr = enrich_bars(d_slice, 20, 14)
 
             snap = evaluate_rule_snapshot(d_enr, h_enr_slice, mode, DEFAULT_ENABLED_RULES)
-            if not snap or not snap["allPassed"]:
+            if snap and snap["allPassed"]:
+                signal_idx = i
+                signal_time = bar["hhmm"]
+                break
+
+        if signal_idx is None:
+            continue
+
+        # Stage 2: On subsequent 1H bars (j > signal_idx, before 15:15), wait for VWAP pullback & angle
+        for j in range(signal_idx + 1, len(vwap_day_bars)):
+            ebar = vwap_day_bars[j]
+            prev_bar = vwap_day_bars[j - 1]
+            if ebar["hhmm"] >= "15:15":
+                break
+
+            # Use prior completed 1H bar's VWAP slope angle (causal, zero lookahead)
+            prev_angle = float(prev_bar["vwapAngleDeg"])
+            if require_vwap_angle:
+                if is_bullish and prev_angle < 45.0:
+                    continue
+                if not is_bullish and prev_angle > -45.0:
+                    continue
+
+            bar_low = float(ebar["low"])
+            bar_high = float(ebar["high"])
+            bar_vwap = float(ebar["vwap"])
+
+            if require_vwap_touch:
+                # Strict intra-bar VWAP touch (no tolerance bottom-tick clamping bias)
+                if not (bar_low <= bar_vwap <= bar_high):
+                    continue
+                entry_price = round(bar_vwap, 2)
+            else:
+                entry_price = round(float(ebar["open"]), 2)
+
+            if entry_price <= 0:
                 continue
 
-            pivot_items = [("S2", pivots["s2"]), ("S1", pivots["s1"]), ("PP", pivots["pp"]), ("R1", pivots["r1"]), ("R2", pivots["r2"])]
-            nearest_p_name, nearest_p_val = min(pivot_items, key=lambda kv: abs(bar["close"] - kv[1]))
+            if require_move_150 and prev_close > 0:
+                spot_chg_pct = ((entry_price - prev_close) / prev_close) * 100.0
+                if is_bullish and spot_chg_pct < 1.5:
+                    continue
+                if not is_bullish and spot_chg_pct > -1.5:
+                    continue
 
-            entry_price = bar["close"]
-            entry_time = bar["hhmm"]
-            entry_angle = bar["vwapAngleDeg"]
+            entry_time = ebar["hhmm"]
+            entry_angle = prev_angle
 
-            # Target = next Fib pivot in trade direction
+            # Side-safe Fib Pivot & VWAP Stop-Loss + Full Fib Target Ladder (>= 0.6% room)
             if is_bullish:
-                next_targets = [val for _, val in [("PP", pivots["pp"]), ("R1", pivots["r1"]), ("R2", pivots["r2"]), ("R3", pivots["r3"])] if val > entry_price * 1.002]
-                target_price = next_targets[0] if next_targets else round(entry_price * 1.015, 2)
-            else:
-                next_targets = [val for _, val in [("PP", pivots["pp"]), ("S1", pivots["s1"]), ("S2", pivots["s2"]), ("S3", pivots["s3"])] if val < entry_price * 0.998]
-                target_price = next_targets[0] if next_targets else round(entry_price * 0.985, 2)
+                sup_candidates = [
+                    (name, val)
+                    for name, val in [
+                        ("S3", pivots["s3"]),
+                        ("S2", pivots["s2"]),
+                        ("S1", pivots["s1"]),
+                        ("PP", pivots["pp"]),
+                        ("R1", pivots["r1"]),
+                        ("R2", pivots["r2"]),
+                        ("R3", pivots["r3"]),
+                    ]
+                    if val <= entry_price * 1.001
+                ]
+                sup_name, sup_val = (
+                    max(sup_candidates, key=lambda kv: kv[1]) if sup_candidates else (None, None)
+                )
+                use_sup_sl = sup_val is not None and ((entry_price - sup_val) / entry_price) <= 0.008
+                sup_tag = (
+                    f"Dual {sup_name} ₹{sup_val:.1f}"
+                    if use_sup_sl and sup_val is not None
+                    else (f"Sup {sup_name} ₹{sup_val:.1f}" if sup_val is not None else "VWAP Support")
+                )
 
-            # Simulate subsequent 1H bars of the same session
-            exit_price = vwap_day_bars[-1]["close"]
+                next_targets = [
+                    val
+                    for _, val in [
+                        ("S3", pivots["s3"]),
+                        ("S2", pivots["s2"]),
+                        ("S1", pivots["s1"]),
+                        ("PP", pivots["pp"]),
+                        ("R1", pivots["r1"]),
+                        ("R2", pivots["r2"]),
+                        ("R3", pivots["r3"]),
+                        ("R4", round(pivots["pp"] + 1.618 * rng_est, 2)),
+                    ]
+                    if val >= entry_price * 1.006
+                ]
+                target_price = next_targets[0] if next_targets else round(entry_price * 1.015, 2)
+                sl_entry_bar = min(bar_vwap, sup_val) if (use_sup_sl and sup_val is not None) else bar_vwap
+            else:
+                res_candidates = [
+                    (name, val)
+                    for name, val in [
+                        ("R3", pivots["r3"]),
+                        ("R2", pivots["r2"]),
+                        ("R1", pivots["r1"]),
+                        ("PP", pivots["pp"]),
+                        ("S1", pivots["s1"]),
+                        ("S2", pivots["s2"]),
+                        ("S3", pivots["s3"]),
+                    ]
+                    if val >= entry_price * 0.999
+                ]
+                res_name, res_val = (
+                    min(res_candidates, key=lambda kv: kv[1]) if res_candidates else (None, None)
+                )
+                use_res_sl = res_val is not None and ((res_val - entry_price) / entry_price) <= 0.008
+                sup_tag = (
+                    f"Dual {res_name} ₹{res_val:.1f}"
+                    if use_res_sl and res_val is not None
+                    else (f"Res {res_name} ₹{res_val:.1f}" if res_val is not None else "VWAP Resist")
+                )
+
+                next_targets = [
+                    val
+                    for _, val in [
+                        ("R3", pivots["r3"]),
+                        ("R2", pivots["r2"]),
+                        ("R1", pivots["r1"]),
+                        ("PP", pivots["pp"]),
+                        ("S1", pivots["s1"]),
+                        ("S2", pivots["s2"]),
+                        ("S3", pivots["s3"]),
+                        ("S4", round(pivots["pp"] - 1.618 * rng_est, 2)),
+                    ]
+                    if val <= entry_price * 0.994
+                ]
+                target_price = next_targets[0] if next_targets else round(entry_price * 0.985, 2)
+                sl_entry_bar = max(bar_vwap, res_val) if (use_res_sl and res_val is not None) else bar_vwap
+
+            pivot_ref = f"{sup_tag} · Sig {signal_time}"
+
+            # Check entry bar close against SL honestly, then subsequent 1H bars of the session
+            exit_price = float(vwap_day_bars[-1]["close"])
             exit_time = vwap_day_bars[-1]["hhmm"]
             exit_reason = "EOD Close (15:15)"
 
-            for fut_bar in vwap_day_bars[i + 1 :]:
-                if is_bullish:
-                    if fut_bar["high"] >= target_price:
-                        exit_price = round(target_price, 2)
-                        exit_time = fut_bar["hhmm"]
-                        exit_reason = "Fib Pivot Target"
-                        break
-                    if fut_bar["close"] < fut_bar["vwap"] or fut_bar["close"] < nearest_p_val:
-                        exit_price = fut_bar["close"]
-                        exit_time = fut_bar["hhmm"]
-                        exit_reason = "1H Close < VWAP/Pivot SL"
-                        break
-                else:
-                    if fut_bar["low"] <= target_price:
-                        exit_price = round(target_price, 2)
-                        exit_time = fut_bar["hhmm"]
-                        exit_reason = "Fib Pivot Target"
-                        break
-                    if fut_bar["close"] > fut_bar["vwap"] or fut_bar["close"] > nearest_p_val:
-                        exit_price = fut_bar["close"]
-                        exit_time = fut_bar["hhmm"]
-                        exit_reason = "1H Close > VWAP/Pivot SL"
-                        break
+            ebar_close = float(ebar["close"])
+            if is_bullish and ebar_close < sl_entry_bar:
+                exit_price = ebar_close
+                exit_time = ebar["hhmm"]
+                exit_reason = "1H Close < VWAP/Pivot SL"
+            elif (not is_bullish) and ebar_close > sl_entry_bar:
+                exit_price = ebar_close
+                exit_time = ebar["hhmm"]
+                exit_reason = "1H Close > VWAP/Pivot SL"
+            else:
+                for fut_bar in vwap_day_bars[j + 1 :]:
+                    fut_vwap = float(fut_bar["vwap"])
+                    fut_close = float(fut_bar["close"])
+                    if is_bullish:
+                        if float(fut_bar["high"]) >= target_price:
+                            exit_price = round(target_price, 2)
+                            exit_time = fut_bar["hhmm"]
+                            exit_reason = "Fib Pivot Target"
+                            break
+                        sl_floor = min(fut_vwap, sup_val) if (use_sup_sl and sup_val is not None) else fut_vwap
+                        if fut_close < sl_floor:
+                            exit_price = fut_close
+                            exit_time = fut_bar["hhmm"]
+                            exit_reason = "1H Close < VWAP/Pivot SL"
+                            break
+                    else:
+                        if float(fut_bar["low"]) <= target_price:
+                            exit_price = round(target_price, 2)
+                            exit_time = fut_bar["hhmm"]
+                            exit_reason = "Fib Pivot Target"
+                            break
+                        sl_ceil = max(fut_vwap, res_val) if (use_res_sl and res_val is not None) else fut_vwap
+                        if fut_close > sl_ceil:
+                            exit_price = fut_close
+                            exit_time = fut_bar["hhmm"]
+                            exit_reason = "1H Close > VWAP/Pivot SL"
+                            break
 
             raw_ret = ((exit_price - entry_price) / entry_price) * 100.0
             pnl_pct = round(raw_ret if is_bullish else -raw_ret, 2)
@@ -3295,9 +3430,9 @@ def _backtest_single_symbol(
                     "mode": mode,
                     "entryTime": entry_time,
                     "entryPrice": round(entry_price, 2),
-                    "vwapAtEntry": bar["vwap"],
+                    "vwapAtEntry": round(bar_vwap, 2),
                     "vwapAngleDeg": entry_angle,
-                    "pivotRef": f"{nearest_p_name} ₹{nearest_p_val}",
+                    "pivotRef": pivot_ref,
                     "targetPrice": round(target_price, 2),
                     "exitTime": exit_time,
                     "exitPrice": round(exit_price, 2),
@@ -3587,7 +3722,7 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     avg_win_val = round(sum(win_vals) / len(win_vals), 2) if win_vals else 0.0
     avg_loss_val = round(sum(loss_vals) / len(loss_vals), 2) if loss_vals else 0.0
 
-    # Max drawdown across chronological trades (% and INR value)
+    # Chronological equity drawdown + Monthly & Yearly breakdown
     chrono = list(reversed(all_trades))
     equity = 0.0
     peak = 0.0
@@ -3595,6 +3730,10 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     eq_val = 0.0
     peak_val = 0.0
     max_dd_val = 0.0
+
+    monthly_buckets: Dict[str, List[Dict[str, Any]]] = {}
+    yearly_buckets: Dict[str, List[Dict[str, Any]]] = {}
+
     for t in chrono:
         equity += t["pnlPct"]
         if equity > peak:
@@ -3610,6 +3749,66 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if dd_v > max_dd_val:
             max_dd_val = dd_v
 
+        d_str = str(t.get("date") or "")
+        ym = d_str[:7]
+        yr = d_str[:4]
+        if len(ym) == 7:
+            monthly_buckets.setdefault(ym, []).append(t)
+        if len(yr) == 4:
+            yearly_buckets.setdefault(yr, []).append(t)
+
+    monthly_breakdown: List[Dict[str, Any]] = []
+    for ym in sorted(monthly_buckets.keys()):
+        m_trades = monthly_buckets[ym]
+        m_wins = sum(1 for t in m_trades if float(t.get("pnlPct") or 0.0) > 0)
+        m_losses = len(m_trades) - m_wins
+        m_vals = [float(t.get("pnlValue") or 0.0) for t in m_trades]
+        m_profit = sum(v for v in m_vals if v > 0)
+        m_loss = abs(sum(v for v in m_vals if v < 0))
+        m_net = sum(m_vals)
+        try:
+            m_label = datetime.strptime(ym + "-01", "%Y-%m-%d").strftime("%b %Y")
+        except Exception:
+            m_label = ym
+        monthly_breakdown.append(
+            {
+                "month": ym,
+                "label": m_label,
+                "trades": len(m_trades),
+                "wins": m_wins,
+                "losses": m_losses,
+                "winRatePct": round((m_wins / len(m_trades)) * 100.0, 1) if m_trades else 0.0,
+                "returnPct": round(sum(float(t.get("pnlPct") or 0.0) for t in m_trades), 2),
+                "profitValue": round(m_profit, 2),
+                "lossValue": round(m_loss, 2),
+                "netPnlValue": round(m_net, 2),
+            }
+        )
+
+    yearly_breakdown: List[Dict[str, Any]] = []
+    for yr in sorted(yearly_buckets.keys()):
+        y_trades = yearly_buckets[yr]
+        y_wins = sum(1 for t in y_trades if float(t.get("pnlPct") or 0.0) > 0)
+        y_losses = len(y_trades) - y_wins
+        y_vals = [float(t.get("pnlValue") or 0.0) for t in y_trades]
+        y_profit = sum(v for v in y_vals if v > 0)
+        y_loss = abs(sum(v for v in y_vals if v < 0))
+        y_net = sum(y_vals)
+        yearly_breakdown.append(
+            {
+                "year": yr,
+                "label": yr,
+                "trades": len(y_trades),
+                "wins": y_wins,
+                "losses": y_losses,
+                "winRatePct": round((y_wins / len(y_trades)) * 100.0, 1) if y_trades else 0.0,
+                "returnPct": round(sum(float(t.get("pnlPct") or 0.0) for t in y_trades), 2),
+                "profitValue": round(y_profit, 2),
+                "lossValue": round(y_loss, 2),
+                "netPnlValue": round(y_net, 2),
+            }
+        )
+
     end_date_str = datetime.now(IST_TZ).strftime("%Y-%m-%d")
     start_date_str = (datetime.now(IST_TZ) - timedelta(days=365)).strftime("%Y-%m-%d")
     move_tag = " · ±1.50% Move Filter" if require_move_150 else ""
@@ -3621,7 +3820,7 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "windowNote": (
             f"Last 1 Year ({start_date_str} to {end_date_str}) · Bearish Futures (D/W EMA 4<7 + Spot 1st 1H Low Cross){move_tag}"
             if strategy == "bearish_futures"
-            else f"Last 1 Year ({start_date_str} to {end_date_str}) · 1-Hour Candles{move_tag}"
+            else f"Last 1 Year ({start_date_str} to {end_date_str}) · 1H Signal (09:15–14:15) -> VWAP Pullback Entry{move_tag}"
         ),
         "requireVwapAngle": require_vwap_angle,
         "requireVwapTouch": require_vwap_touch,
@@ -3642,6 +3841,8 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "avgWinValue": avg_win_val,
         "avgLossValue": avg_loss_val,
         "maxDrawdownValue": round(max_dd_val, 2),
+        "monthlyBreakdown": monthly_breakdown,
+        "yearlyBreakdown": yearly_breakdown,
         "durationMs": int((time.time() - start) * 1000),
         "trades": all_trades,
     }
@@ -3859,7 +4060,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     signal_slot=task_signal_slot,
                     target_strike_key=strike_key if src in ("fno_scanner", "bearish_futures") else None,
                 )
-                if not setup.get("optionsAvailable", True):
+                if src != "bearish_futures" and not setup.get("optionsAvailable", True):
                     return None
                 oc = (setup.get("optionCharts") or {}).get(strike_key)
                 if not oc:
@@ -4977,10 +5178,61 @@ def evaluate_bearish_futures_stock(
     min_close: float = 100.0,
     min_volume: int = 500000,
     use_cache: bool = True,
+    latest_session_date: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    daily = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
-    if not daily or len(daily) < 15:
+    daily_raw = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
+    if not daily_raw or len(daily_raw) < 15:
         return None
+    daily = [dict(b) for b in daily_raw]
+
+    # Sync today's live/latest session bar from Groww when Yahoo 1D lags behind intraday data
+    last_daily_date = str(daily[-1].get("date") or "")
+    target_date = latest_session_date or get_market_status(use_cache=use_cache).get("lastTradingDate") or last_daily_date
+    if target_date > last_daily_date:
+        gs = fetch_groww_spot_quote(symbol, use_cache=use_cache, ttl_seconds=18)
+        gh = None if gs else fetch_groww_cash_hourly(symbol, use_cache=use_cache, ttl_seconds=22)
+        if gs and gs.get("ltp"):
+            ltp_val = float(gs["ltp"])
+            op_val = float(gs.get("open") or ltp_val)
+            hi_val = max(float(gs.get("high") or ltp_val), ltp_val, op_val)
+            lo_val = min(float(gs.get("low") or ltp_val), ltp_val, op_val)
+            vol_val = int(gs.get("volume") or 0)
+            if not vol_val:
+                gh = fetch_groww_cash_hourly(symbol, use_cache=use_cache, ttl_seconds=22)
+                if gh:
+                    vol_val = sum(int(b.get("volume") or 0) for b in gh if b.get("date") == target_date)
+            daily.append(
+                {
+                    "ts": int(daily[-1].get("ts") or 0) + 86400,
+                    "date": target_date,
+                    "hhmm": "09:15",
+                    "time": target_date,
+                    "open": round(op_val, 2),
+                    "high": round(hi_val, 2),
+                    "low": round(lo_val, 2),
+                    "close": round(ltp_val, 2),
+                    "volume": vol_val,
+                }
+            )
+        elif gh:
+            sess_bars = [b for b in gh if b.get("date") == target_date]
+            if not sess_bars and str(gh[-1].get("date") or "") > last_daily_date:
+                target_date = str(gh[-1]["date"])
+                sess_bars = [b for b in gh if b.get("date") == target_date]
+            if sess_bars:
+                daily.append(
+                    {
+                        "ts": int(sess_bars[-1].get("ts") or 0),
+                        "date": target_date,
+                        "hhmm": "09:15",
+                        "time": target_date,
+                        "open": round(float(sess_bars[0]["open"]), 2),
+                        "high": round(max(float(b["high"]) for b in sess_bars), 2),
+                        "low": round(min(float(b["low"]) for b in sess_bars), 2),
+                        "close": round(float(sess_bars[-1]["close"]), 2),
+                        "volume": sum(int(b.get("volume") or 0) for b in sess_bars),
+                    }
+                )
 
     d_cur = daily[-1]
     d_prev = daily[-2]
@@ -5016,6 +5268,15 @@ def evaluate_bearish_futures_stock(
     if len(weekly) < 10:
         return None
     w_closes = [float(b["close"]) for b in weekly]
+    try:
+        cur_dt = datetime.strptime(str(d_cur["date"])[:10], "%Y-%m-%d").date()
+        last_w_dt = datetime.strptime(str(weekly[-1]["date"])[:10], "%Y-%m-%d").date()
+        if (cur_dt - last_w_dt).days < 7:
+            w_closes[-1] = float(d_cur["close"])
+        elif cur_dt > last_w_dt:
+            w_closes.append(float(d_cur["close"]))
+    except Exception:
+        pass
     w_ema4 = compute_ema_series(w_closes, 4)[-1]
     w_ema7 = compute_ema_series(w_closes, 7)[-1]
     if w_ema4 is None or w_ema7 is None or w_ema4 >= w_ema7:
@@ -5062,7 +5323,7 @@ def evaluate_bearish_futures_stock(
         if bars_1h
         else float(d_cur["low"])
     )
-    prev_close_val = float(d_prev["close"])
+    prev_close_val = float(setup.get("prevClose") or d_prev["close"])
     change_pct = round(((live_spot - prev_close_val) / prev_close_val) * 100.0, 2) if prev_close_val else 0.0
     bf_move_150_ok = _passes_entry_move_150(change_pct, "bearish")
 
@@ -5163,6 +5424,7 @@ def run_bearish_futures_scan(config: Optional[Dict[str, Any]] = None) -> Dict[st
     sector_summary = fetch_sector_rankings("latest", use_cache=use_cache)
     results: List[Dict[str, Any]] = []
 
+    latest_sess_date = market_info.get("lastTradingDate")
     max_workers = min(8, max(2, len(targets)))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = [
@@ -5173,6 +5435,7 @@ def run_bearish_futures_scan(config: Optional[Dict[str, Any]] = None) -> Dict[st
                 min_close,
                 min_volume,
                 use_cache,
+                latest_sess_date,
             )
             for sym, sec in targets
         ]

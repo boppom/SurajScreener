@@ -187,7 +187,7 @@ export function BacktestView({
           <p className="text-xs text-slate-600 leading-relaxed">
             {strategy === 'bearish_futures'
               ? 'Tests Daily/Weekly EMA(4) < EMA(7), prior Day Low & Close breakdown, and post-10:15 Spot 1st 1H Low cross against Fib Support targets & 09:15 High / VWAP SL.'
-              : 'Tests all 14 Daily + 1H rules with post-10:15 1H VWAP touch, 45° VWAP slope angle, and Fibonacci Pivot targets vs 1H Spot SL.'}
+              : 'Finds the first 09:15–14:15 1H signal passing all 14 Daily + 1H rules, enters on post-signal VWAP pullback with 45° slope, and exits on Fib Pivot targets or side-safe VWAP/Support SL.'}
           </p>
 
           {strategy === 'fno_scanner' && (
@@ -425,7 +425,7 @@ export function BacktestView({
               <p className="text-sm text-slate-600 max-w-2xl leading-relaxed">
                 {strategy === 'bearish_futures'
                   ? 'Simulates the Bearish Futures strategy over the last 1 year (365 calendar days) of 1-hour NSE bars: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, and intraday entry when Spot crosses below the 1st 1-hour (09:15) low from 10:15 onward.'
-                  : 'Simulates the last 1 year (365 calendar days) of 1-hour NSE bars across your selected basket. On each session from 10:15 AM onward, it checks all 14 screener conditions, VWAP touch, and the 45° VWAP angle before logging target/SL outcomes on the Spot chart.'}
+                  : 'Simulates the last 1 year (365 calendar days) of 1-hour NSE bars across your selected basket. On each session, it detects the first 09:15–14:15 candle passing all 14 screener conditions, waits for the subsequent 1H VWAP pullback with 45° slope, and logs Fib Pivot target or side-safe VWAP/Support SL exits.'}
               </p>
               <p className="text-xs text-slate-500">
                 Note: Results measure underlying Spot equity return percentages across ~250 NSE trading sessions. Historical NSE Option strike tick premiums require a broker historical options feed.
@@ -451,6 +451,8 @@ export function BacktestView({
                 const maxDdVal = (data.maxDrawdownValue ?? 0) * lotsPerTrade;
                 const avgWinVal = (data.avgWinValue ?? 0) * lotsPerTrade;
                 const avgLossVal = (data.avgLossValue ?? 0) * lotsPerTrade;
+                const yearlyRows = data.yearlyBreakdown ?? [];
+                const monthlyRows = data.monthlyBreakdown ?? [];
                 return (
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
@@ -537,6 +539,186 @@ export function BacktestView({
                         </div>
                       </div>
                     </div>
+
+                    {yearlyRows.length > 0 && (
+                      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                            Yearly Profit &amp; Loss ({lotsPerTrade} Lot{lotsPerTrade > 1 ? 's' : ''})
+                          </h3>
+                          <span className="text-[11px] font-mono text-slate-500">
+                            1-Year Total: {formatInrSigned(netVal)}
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
+                                <th className="py-2 px-3">Year</th>
+                                <th className="py-2 px-3 text-right">Trades</th>
+                                <th className="py-2 px-3 text-right">Wins / Losses</th>
+                                <th className="py-2 px-3 text-right">Win %</th>
+                                <th className="py-2 px-3 text-right">Spot %</th>
+                                <th className="py-2 px-3 text-right">Gross Profit (₹)</th>
+                                <th className="py-2 px-3 text-right">Gross Loss (₹)</th>
+                                <th className="py-2 px-3 text-right">Net P&amp;L (₹)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-xs">
+                              {yearlyRows.map((yr) => {
+                                const yProfit = yr.profitValue * lotsPerTrade;
+                                const yLoss = yr.lossValue * lotsPerTrade;
+                                const yNet = yr.netPnlValue * lotsPerTrade;
+                                return (
+                                  <tr key={yr.year ?? yr.label} className="hover:bg-slate-50">
+                                    <td className="py-2 px-3 font-semibold font-mono text-slate-900">
+                                      {yr.label}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                      {yr.trades}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600">
+                                      {yr.wins}W / {yr.losses}L
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                      {yr.winRatePct.toFixed(1)}%
+                                    </td>
+                                    <td
+                                      className={`py-2 px-3 text-right font-mono tabular-nums ${
+                                        yr.returnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {yr.returnPct >= 0 ? '+' : ''}
+                                      {yr.returnPct.toFixed(2)}%
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700">
+                                      +{formatInrAbs(yProfit)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                                      -{formatInrAbs(yLoss)}
+                                    </td>
+                                    <td
+                                      className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
+                                        yNet >= 0 ? 'text-green-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {formatInrSigned(yNet)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              <tr className="bg-slate-50/90 border-t border-slate-200 font-semibold">
+                                <td className="py-2 px-3 text-slate-900">1-Year Total</td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                                  {data.totalTrades}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                  {data.wins}W / {data.losses}L
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                                  {data.winRatePct.toFixed(1)}%
+                                </td>
+                                <td
+                                  className={`py-2 px-3 text-right font-mono tabular-nums ${
+                                    data.totalReturnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {data.totalReturnPct >= 0 ? '+' : ''}
+                                  {data.totalReturnPct.toFixed(2)}%
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700">
+                                  +{formatInrAbs(profitVal)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                                  -{formatInrAbs(lossVal)}
+                                </td>
+                                <td
+                                  className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
+                                    netVal >= 0 ? 'text-green-700' : 'text-red-700'
+                                  }`}
+                                >
+                                  {formatInrSigned(netVal)}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {monthlyRows.length > 0 && (
+                      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
+                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                            Monthly-wise Profit &amp; Loss Breakdown ({monthlyRows.length} Months)
+                          </h3>
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {monthlyRows.filter((m) => m.netPnlValue > 0).length} Green ·{' '}
+                            {monthlyRows.filter((m) => m.netPnlValue < 0).length} Red Months
+                          </span>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
+                                <th className="py-2 px-3">Month</th>
+                                <th className="py-2 px-3 text-right">Trades</th>
+                                <th className="py-2 px-3 text-right">W / L</th>
+                                <th className="py-2 px-3 text-right">Win %</th>
+                                <th className="py-2 px-3 text-right">Spot %</th>
+                                <th className="py-2 px-3 text-right">Total Profit (₹)</th>
+                                <th className="py-2 px-3 text-right">Total Loss (₹)</th>
+                                <th className="py-2 px-3 text-right">Net P&amp;L (₹)</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-xs">
+                              {monthlyRows.map((m) => {
+                                const mProfit = m.profitValue * lotsPerTrade;
+                                const mLoss = m.lossValue * lotsPerTrade;
+                                const mNet = m.netPnlValue * lotsPerTrade;
+                                return (
+                                  <tr key={m.month ?? m.label} className="hover:bg-slate-50">
+                                    <td className="py-2 px-3 font-medium text-slate-900">
+                                      {m.label}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                      {m.trades}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600">
+                                      {m.wins} / {m.losses}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                      {m.winRatePct.toFixed(1)}%
+                                    </td>
+                                    <td
+                                      className={`py-2 px-3 text-right font-mono tabular-nums ${
+                                        m.returnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {m.returnPct >= 0 ? '+' : ''}
+                                      {m.returnPct.toFixed(2)}%
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700">
+                                      +{formatInrAbs(mProfit)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                                      -{formatInrAbs(mLoss)}
+                                    </td>
+                                    <td
+                                      className={`py-2 px-3 text-right font-mono tabular-nums font-semibold ${
+                                        mNet >= 0 ? 'text-green-700' : 'text-red-700'
+                                      }`}
+                                    >
+                                      {formatInrSigned(mNet)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
