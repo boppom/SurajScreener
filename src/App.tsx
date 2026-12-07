@@ -25,6 +25,7 @@ import {
   getNotificationPermissionState,
   hasAlertBeenReceived,
   isBearishCrossCurrent,
+  isLiveNseSession,
   markAlertsReceived,
   playOptionVwapTouchChime,
   playScanMatchChime,
@@ -266,6 +267,7 @@ export default function App() {
   const [backtestSyncTick, setBacktestSyncTick] = useState<number>(0);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scanData, setScanData] = useState<ScanResponse | null>(null);
+  const [backendMarketStatus, setBackendMarketStatus] = useState<'LIVE' | 'CLOSED' | null>(null);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlySectorConfirmed, setOnlySectorConfirmed] = useState<boolean>(false);
@@ -292,6 +294,14 @@ export default function App() {
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermissionState()
   );
+
+  const resolvedBackendMarketStatus =
+    scanData?.marketStatus ??
+    bearishFuturesData?.marketStatus ??
+    swingData?.marketStatus ??
+    backendMarketStatus;
+  const isMarketLive = isLiveNseSession(resolvedBackendMarketStatus);
+  const isMarketClosed = !isMarketLive;
 
   const audioEnabledRef = useRef<boolean>(audioAlertsEnabled);
   audioEnabledRef.current = audioAlertsEnabled;
@@ -404,6 +414,9 @@ export default function App() {
 
       const scanRes = payload as ScanResponse;
       setScanData(scanRes);
+      if (scanRes.marketStatus) {
+        setBackendMarketStatus(scanRes.marketStatus);
+      }
 
       if (override?.autoSyncClosedSlot && scanRes.marketStatus === 'CLOSED') {
         setCandleSlot('15:15');
@@ -424,7 +437,8 @@ export default function App() {
         (r) => !hasAlertBeenReceived(scanAlertKey(r.symbol))
       );
 
-      if (unseenMatches.length > 0) {
+      const canFireScanAlert = isLiveNseSession(scanRes.marketStatus);
+      if (canFireScanAlert && unseenMatches.length > 0) {
         markAlertsReceived(unseenMatches.map((r) => scanAlertKey(r.symbol)));
         const newSymbols = unseenMatches.map((r) => r.displaySymbol);
         const preview = `${newSymbols.slice(0, 5).join(', ')}${newSymbols.length > 5 ? '…' : ''}`;
@@ -471,6 +485,7 @@ export default function App() {
 
   const notifyBearishFuturesReadyOnce = useCallback(
     (bfPayload: BearishFuturesResponse) => {
+      if (!isLiveNseSession(bfPayload.marketStatus)) return;
       const sessionDay = bfPayload.lastTradingDate || new Date().toISOString().slice(0, 10);
       const ready = bfPayload.results
         .filter((r) =>
@@ -788,9 +803,12 @@ export default function App() {
           scanData?.lastTradingDate || new Date().toISOString().slice(0, 10);
         const sessionAlertKey = (a: StockEntryAlertCard) =>
           `entry:${a.sessionDate || sessionDay}:fno_scanner:${a.signalSlot || activeSignalSlot}:${a.symbol}:${a.contract}`;
-        const newlyTriggered = enrichedAlerts.filter(
-          (a) => a.touchedVwap && a.spotMove150Passed !== false && !hasAlertBeenReceived(sessionAlertKey(a))
-        );
+        const canFireEntryAlerts = isLiveNseSession(resolvedBackendMarketStatus);
+        const newlyTriggered = canFireEntryAlerts
+          ? enrichedAlerts.filter(
+              (a) => a.touchedVwap && a.spotMove150Passed !== false && !hasAlertBeenReceived(sessionAlertKey(a))
+            )
+          : [];
         if (newlyTriggered.length > 0) {
           markAlertsReceived(newlyTriggered.map(sessionAlertKey));
           if (audioEnabledRef.current) {
@@ -878,7 +896,7 @@ export default function App() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fnoScanSymbolsKey, activeSignalSlot, scanData?.mode, scanData?.marketStatus, scanData?.lastTradingDate, scanMode, openFnoAlertInspector, pushAlertPopup]
+    [fnoScanSymbolsKey, activeSignalSlot, scanData?.mode, resolvedBackendMarketStatus, scanData?.lastTradingDate, scanMode, openFnoAlertInspector, pushAlertPopup]
   );
 
   useEffect(() => {
@@ -886,18 +904,16 @@ export default function App() {
   }, [refreshFnoEntryAlerts]);
 
   useEffect(() => {
-    if (allFnoCandidates.length === 0) return;
-    if (scanData?.marketStatus === 'CLOSED' && !istContext.isLiveMarket) return;
+    if (allFnoCandidates.length === 0 || !isMarketLive) return;
     const timer = window.setInterval(() => {
       void refreshFnoEntryAlerts(false, true, true);
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [allFnoCandidates.length, scanData?.marketStatus, istContext.isLiveMarket, refreshFnoEntryAlerts]);
+  }, [allFnoCandidates.length, isMarketLive, refreshFnoEntryAlerts]);
 
   useEffect(() => {
     const bfLen = bearishFuturesData?.results?.length ?? 0;
-    if (bfLen === 0) return;
-    if (bearishFuturesData?.marketStatus === 'CLOSED' && !istContext.isLiveMarket) return;
+    if (bfLen === 0 || !isMarketLive) return;
     const timer = window.setInterval(async () => {
       try {
         const items = bearishFuturesData!.results.map((r) => ({
@@ -959,9 +975,17 @@ export default function App() {
       }
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [bearishFuturesData, istContext.isLiveMarket, notifyBearishFuturesReadyOnce]);
+  }, [bearishFuturesData, isMarketLive, notifyBearishFuturesReadyOnce]);
 
   useEffect(() => {
+    void fetch('/api/sectors')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { marketStatus?: 'LIVE' | 'CLOSED' } | null) => {
+        if (d?.marketStatus) {
+          setBackendMarketStatus(d.marketStatus);
+        }
+      })
+      .catch(() => {});
     void executeScan({ candleSlot: istContext.currentSlot, autoSyncClosedSlot: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -970,17 +994,17 @@ export default function App() {
     const clock = window.setInterval(() => {
       const next = getIstMarketContext();
       setIstContext((prev) => {
-        if (scanData?.marketStatus !== 'CLOSED' && prev.currentSlot !== next.currentSlot) {
+        if (resolvedBackendMarketStatus !== 'CLOSED' && prev.currentSlot !== next.currentSlot) {
           setCandleSlot(next.currentSlot);
         }
         return next;
       });
     }, 30 * 1000);
     return () => window.clearInterval(clock);
-  }, [scanData?.marketStatus]);
+  }, [resolvedBackendMarketStatus]);
 
   useEffect(() => {
-    if (!autoScanHourly || scanData?.marketStatus === 'CLOSED') return;
+    if (!autoScanHourly || !isMarketLive) return;
     const timer = window.setInterval(() => {
       const now = new Date();
       const utcMins = now.getUTCHours() * 60 + now.getUTCMinutes();
@@ -995,7 +1019,7 @@ export default function App() {
     }, 60 * 1000);
 
     return () => window.clearInterval(timer);
-  }, [autoScanHourly, scanMode, universe, enabledRules, scanData?.marketStatus]);
+  }, [autoScanHourly, scanMode, universe, enabledRules, isMarketLive]);
 
   const handleSelectStrategySlot = (slotId: Exclude<ScannerStrategySlotId, 'custom'>) => {
     const nextRules = buildSlotRules(slotId);
@@ -1157,14 +1181,13 @@ export default function App() {
   );
   const fnoWaitingCount = Math.max(0, allFnoCandidates.length - fnoSatisfiedCount);
 
-  const isMarketClosed = scanData?.marketStatus === 'CLOSED' || !istContext.isLiveMarket;
   const effectiveAvailableSlots = isMarketClosed ? NSE_HOURLY_SLOTS : istContext.availableSlots;
   const effectiveCurrentSlot: CandleSlot = isMarketClosed ? '15:15' : istContext.currentSlot;
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
       <header className="bg-white border-b border-slate-300/90 sticky top-0 z-20 shadow-xs">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-8">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-5">
           <a
             href="#top"
             onClick={(e) => {
@@ -1186,7 +1209,7 @@ export default function App() {
               : 'NSE Futures Scanner'}
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium">
             {(
               [
                 ['scanner', 'F&O Scanner'],
@@ -1221,7 +1244,32 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div
+              title={
+                isMarketLive
+                  ? `NSE Live Trading Session · ${istContext.hhmmText}`
+                  : `NSE Market Closed · Alerts Paused (${istContext.hhmmText})`
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold tracking-wide whitespace-nowrap ${
+                isMarketLive
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                  : 'bg-slate-100 border-slate-300 text-slate-700'
+              }`}
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                {isMarketLive && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
+                )}
+                <span
+                  className={`relative inline-flex rounded-full h-2 w-2 ${
+                    isMarketLive ? 'bg-emerald-600' : 'bg-red-500'
+                  }`}
+                />
+              </span>
+              <span>{isMarketLive ? 'MARKET LIVE' : 'MARKET CLOSED'}</span>
+            </div>
+
             {activeTab === 'swing' ? (
               <button
                 type="button"
@@ -2085,6 +2133,7 @@ export default function App() {
             preferredStrikeKey={preferredStrikeKey}
             preferredMode={preferredInspectMode}
             preferredSignalSlot={preferredSignalSlot}
+            isMarketLive={isMarketLive}
             audioAlertsEnabled={audioAlertsEnabled}
             onToggleAudioAlerts={() => {
               unlockAudioContext();

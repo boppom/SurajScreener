@@ -775,6 +775,62 @@ def fetch_groww_cash_hourly(
     return bars
 
 
+def fetch_groww_cash_hourly_1y(
+    symbol: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 3600,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Up to ~1 year (385 calendar days including indicator warm-up) of real NSE 1-hour
+    candles from Groww CASH charting service for historical 1-year backtesting.
+    """
+    base = _groww_base_symbol(symbol)
+    cache_key = hashlib.md5(f"groww_cash_1h_1y|{base}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - 385 * 86400 * 1000
+    url = (
+        f"https://groww.in/v1/api/charting_service/v2/chart/exchange/NSE/segment/CASH/{urllib.parse.quote(base)}"
+        f"?endTimeInMillis={end_ms}&intervalInMinutes=60&startTimeInMillis={start_ms}"
+    )
+    data = _fetch_groww_json(url, timeout=10)
+    candles = data.get("candles") if isinstance(data, dict) else None
+    if not candles:
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for c in candles:
+        if not isinstance(c, list) or len(c) < 5:
+            continue
+        ts, o, h, l, cl = c[0], c[1], c[2], c[3], c[4]
+        vol = c[5] if len(c) > 5 else 0
+        if o is None or h is None or l is None or cl is None:
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": dt_ist.strftime("%H:%M"),
+                "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(cl), 2),
+                "volume": int(vol or 0),
+            }
+        )
+    if not bars:
+        return None
+    bars = normalize_nse_hourly_bars(_convert_groww_cumulative_volumes(bars))
+    _write_cache(cache_key, bars)
+    return bars
+
+
 def fetch_groww_cash_5m(
     symbol: str,
     use_cache: bool = True,
@@ -3080,14 +3136,23 @@ def _backtest_single_symbol(
     require_vwap_angle: bool,
     require_vwap_touch: bool,
     use_cache: bool,
+    require_move_150: bool = False,
 ) -> List[Dict[str, Any]]:
-    daily_bars = fetch_yahoo_bars(symbol, "1d", "1y", use_cache=use_cache)
-    hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
+    daily_bars = fetch_yahoo_bars(symbol, "1d", "2y", use_cache=use_cache)
+    hourly_bars = fetch_groww_cash_hourly_1y(symbol, use_cache=use_cache, ttl_seconds=3600)
+    if not hourly_bars or len(hourly_bars) < 40:
+        hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
     if not daily_bars or len(daily_bars) < 30 or not hourly_bars or len(hourly_bars) < 40:
         return []
 
     is_bullish = mode != "bearish"
     trades: List[Dict[str, Any]] = []
+
+    cutoff_date = (datetime.now(IST_TZ) - timedelta(days=365)).strftime("%Y-%m-%d")
+
+    # Precompute 1H SMA(20) and Wilder RSI(14) once in O(N) instead of inside the bar loop
+    hourly_enriched_full = enrich_bars(hourly_bars, 20, 14)
+    ts_to_h_idx = {hb["ts"]: idx for idx, hb in enumerate(hourly_bars)}
 
     # Group 1H bars by trading date
     dates_ordered: List[str] = []
@@ -3099,55 +3164,78 @@ def _backtest_single_symbol(
             by_date[d] = []
         by_date[d].append(b)
 
-    # Pre-index daily bars by date
-    daily_dates = [b["date"] for b in daily_bars]
+    d_ptr = 0
+    d_len = len(daily_bars)
 
     for day in dates_ordered:
+        if day < cutoff_date:
+            continue
         day_bars = by_date[day]
         if len(day_bars) < 3:
             continue
 
-        # Previous completed daily bar for Fibonacci Pivots
-        prev_daily_list = [b for b in daily_bars if b["date"] < day]
-        if len(prev_daily_list) < 22:
+        while d_ptr < d_len and daily_bars[d_ptr]["date"] < day:
+            d_ptr += 1
+        if d_ptr < 22:
             continue
-        prev_daily = prev_daily_list[-1]
-        pivots = compute_fibonacci_pivots(prev_daily["high"], prev_daily["low"], prev_daily["close"])
+        prev_daily_window = daily_bars[max(0, d_ptr - 90) : d_ptr]
+        prev_daily = prev_daily_window[-1]
+        prev_close = float(prev_daily["close"])
+        pivots = compute_fibonacci_pivots(prev_daily["high"], prev_daily["low"], prev_close)
 
         vwap_day_bars = compute_vwap_with_angle(day_bars)
 
         # Look for first valid 1H entry >= 10:15
-        entered = False
         for i, bar in enumerate(vwap_day_bars):
             if bar["hhmm"] < "10:15" or bar["hhmm"] >= "15:15":
                 continue
 
-            # Build historical daily + hourly slices up to this exact 1H bar
-            global_h_idx = next((idx for idx, hb in enumerate(hourly_bars) if hb["ts"] == bar["ts"]), -1)
-            if global_h_idx < 21:
-                continue
+            if require_move_150 and prev_close > 0:
+                spot_chg_pct = ((float(bar["close"]) - prev_close) / prev_close) * 100.0
+                if is_bullish and spot_chg_pct < 1.5:
+                    continue
+                if not is_bullish and spot_chg_pct > -1.5:
+                    continue
 
-            h_slice = hourly_bars[: global_h_idx + 1]
-            h_enr = enrich_bars(h_slice, 20, 14)
-
-            d_slice = [dict(b) for b in prev_daily_list[-90:]]
-            d_slice.append({**bar, "date": day})
-            d_enr = enrich_bars(d_slice, 20, 14)
-
-            snap = evaluate_rule_snapshot(d_enr, h_enr, mode, DEFAULT_ENABLED_RULES)
-            if not snap or not snap["allPassed"]:
-                continue
-
-            # Check VWAP angle (>= +45 for bullish, <= -45 for bearish)
+            # Check VWAP angle (>= +45 for bullish, <= -45 for bearish) early
             if require_vwap_angle:
                 if is_bullish and bar["vwapAngleDeg"] < 45.0:
                     continue
                 if not is_bullish and bar["vwapAngleDeg"] > -45.0:
                     continue
 
-            # Check VWAP touch & Pivot proximity
+            # Check VWAP touch early
             touched_vwap = _touches_level(bar, bar["vwap"], 0.6)
             if require_vwap_touch and not touched_vwap:
+                continue
+
+            global_h_idx = ts_to_h_idx.get(bar["ts"], -1)
+            if global_h_idx < 21:
+                continue
+
+            # O(1) fast check on 1H SMA(20), 1H RSI(14), and 5-bar highs/lows before daily enrich
+            h_cur = hourly_enriched_full[global_h_idx]
+            if h_cur["sma"] is None or h_cur["rsi"] is None:
+                continue
+            h_close = float(h_cur["close"])
+            if is_bullish:
+                if h_close <= float(h_cur["sma"]) or float(h_cur["rsi"]) <= 60.0:
+                    continue
+                if any(h_close <= float(hourly_enriched_full[global_h_idx - k]["high"]) for k in range(1, 6)):
+                    continue
+            else:
+                if h_close >= float(h_cur["sma"]) or float(h_cur["rsi"]) >= 40.0:
+                    continue
+                if any(h_close >= float(hourly_enriched_full[global_h_idx - k]["low"]) for k in range(1, 6)):
+                    continue
+
+            h_enr_slice = hourly_enriched_full[max(0, global_h_idx - 25) : global_h_idx + 1]
+            d_slice = [dict(b) for b in prev_daily_window]
+            d_slice.append({**bar, "date": day})
+            d_enr = enrich_bars(d_slice, 20, 14)
+
+            snap = evaluate_rule_snapshot(d_enr, h_enr_slice, mode, DEFAULT_ENABLED_RULES)
+            if not snap or not snap["allPassed"]:
                 continue
 
             pivot_items = [("S2", pivots["s2"]), ("S1", pivots["s1"]), ("PP", pivots["pp"]), ("R1", pivots["r1"]), ("R2", pivots["r2"])]
@@ -3196,6 +3284,9 @@ def _backtest_single_symbol(
 
             raw_ret = ((exit_price - entry_price) / entry_price) * 100.0
             pnl_pct = round(raw_ret if is_bullish else -raw_ret, 2)
+            pnl_pts = round((exit_price - entry_price) if is_bullish else (entry_price - exit_price), 2)
+            lot_sz = get_nse_lot_size(symbol, entry_price)
+            pnl_val = round(pnl_pts * lot_sz, 2)
 
             trades.append(
                 {
@@ -3210,15 +3301,14 @@ def _backtest_single_symbol(
                     "targetPrice": round(target_price, 2),
                     "exitTime": exit_time,
                     "exitPrice": round(exit_price, 2),
+                    "lotSize": lot_sz,
+                    "pnlPoints": pnl_pts,
                     "pnlPct": pnl_pct,
+                    "pnlValue": pnl_val,
                     "exitReason": exit_reason,
                 }
             )
-            entered = True
             break
-
-        if entered:
-            continue
 
     return trades
 
@@ -3229,10 +3319,13 @@ def _backtest_bearish_futures_symbol(
     min_volume: int,
     require_vwap_sl: bool,
     use_cache: bool,
+    require_move_150: bool = False,
 ) -> List[Dict[str, Any]]:
-    daily_bars = fetch_yahoo_bars(symbol, "1d", "1y", use_cache=use_cache)
+    daily_bars = fetch_yahoo_bars(symbol, "1d", "2y", use_cache=use_cache)
     weekly_raw = fetch_yahoo_bars(symbol, "1wk", "2y", use_cache=use_cache)
-    hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
+    hourly_bars = fetch_groww_cash_hourly_1y(symbol, use_cache=use_cache, ttl_seconds=3600)
+    if not hourly_bars or len(hourly_bars) < 30:
+        hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
     if not daily_bars or len(daily_bars) < 20 or not weekly_raw or len(weekly_raw) < 10 or not hourly_bars or len(hourly_bars) < 30:
         return []
 
@@ -3243,6 +3336,8 @@ def _backtest_bearish_futures_symbol(
     weekly_bars = [weekly_by_date[k] for k in sorted(weekly_by_date.keys())]
     if len(weekly_bars) < 10:
         return []
+
+    cutoff_date = (datetime.now(IST_TZ) - timedelta(days=365)).strftime("%Y-%m-%d")
 
     daily_by_date = {b["date"]: b for b in daily_bars}
     dates_ordered: List[str] = []
@@ -3255,70 +3350,90 @@ def _backtest_bearish_futures_symbol(
         by_date[d].append(hb)
 
     trades: List[Dict[str, Any]] = []
+    d_ptr = 0
+    d_len = len(daily_bars)
+    w_ptr = 0
+    w_len = len(weekly_bars)
 
     for day in dates_ordered:
+        if day < cutoff_date:
+            continue
         day_bars = by_date[day]
         if len(day_bars) < 3:
             continue
 
-        prev_daily_list = [b for b in daily_bars if b["date"] < day]
-        if len(prev_daily_list) < 12:
+        while d_ptr < d_len and daily_bars[d_ptr]["date"] < day:
+            d_ptr += 1
+        if d_ptr < 12:
             continue
-        d_prev = prev_daily_list[-1]
+        prev_daily_window = daily_bars[max(0, d_ptr - 40) : d_ptr]
+        d_prev = prev_daily_window[-1]
+        prev_close = float(d_prev["close"])
 
         day_daily = daily_by_date.get(day)
         day_vol = int(day_daily["volume"]) if day_daily else sum(int(b.get("volume", 0)) for b in day_bars)
         if day_vol < min_volume:
             continue
 
-        w_upto_day = [wb for wb in weekly_bars if wb["date"] <= day]
-        if len(w_upto_day) < 8:
+        while w_ptr < w_len and weekly_bars[w_ptr]["date"] <= day:
+            w_ptr += 1
+        if w_ptr < 8:
             continue
+        w_window = weekly_bars[max(0, w_ptr - 40) : w_ptr]
 
         try:
             day_dt = datetime.strptime(day, "%Y-%m-%d").date()
-            last_w_dt = datetime.strptime(w_upto_day[-1]["date"], "%Y-%m-%d").date()
+            last_w_dt = datetime.strptime(w_window[-1]["date"], "%Y-%m-%d").date()
             same_week = (day_dt - last_w_dt).days < 7
         except Exception:
             same_week = False
 
-        pivots = compute_fibonacci_pivots(d_prev["high"], d_prev["low"], d_prev["close"])
+        pivots = compute_fibonacci_pivots(d_prev["high"], d_prev["low"], prev_close)
         vwap_day_bars = compute_vwap_with_angle(day_bars)
         first_1h_bar = vwap_day_bars[0]
         first_1h_low = float(first_1h_bar["low"])
         first_1h_high = float(first_1h_bar["high"])
+        d_prev_closes = [float(b["close"]) for b in prev_daily_window]
+        w_base_closes = [float(wb["close"]) for wb in w_window]
 
+        running_low = float("inf")
         for i, bar in enumerate(vwap_day_bars):
+            running_low = min(running_low, float(bar["low"]))
             if bar["hhmm"] < "10:15" or bar["hhmm"] >= "15:15":
                 continue
-            if float(bar["close"]) < min_close:
+            bar_close = float(bar["close"])
+            if bar_close < min_close:
                 continue
 
+            if require_move_150 and prev_close > 0:
+                spot_chg_pct = ((bar_close - prev_close) / prev_close) * 100.0
+                if spot_chg_pct > -1.5:
+                    continue
+
             # Bearish Futures Rule 1 & 2: Spot Low < Prev Day Low and Close < Prev Day Close
-            running_low = min(float(b["low"]) for b in vwap_day_bars[: i + 1])
-            if not (running_low < float(d_prev["low"]) and float(bar["close"]) < float(d_prev["close"])):
+            if not (running_low < float(d_prev["low"]) and bar_close < prev_close):
+                continue
+
+            # Bearish Futures Entry Trigger: Cross below Spot 1st 1H (09:15) Candle Low
+            if float(bar["low"]) >= first_1h_low:
                 continue
 
             # Bearish Futures Rule 3: Daily EMA(4) < Daily EMA(7)
-            d_closes = [float(b["close"]) for b in prev_daily_list[-40:]] + [float(bar["close"])]
+            d_closes = d_prev_closes + [bar_close]
             d_ema4 = compute_ema_series(d_closes, 4)[-1]
             d_ema7 = compute_ema_series(d_closes, 7)[-1]
             if d_ema4 is None or d_ema7 is None or d_ema4 >= d_ema7:
                 continue
 
             # Bearish Futures Rule 4: Weekly EMA(4) < Weekly EMA(7)
-            w_closes = [float(wb["close"]) for wb in w_upto_day[-40:]]
+            w_closes = list(w_base_closes)
             if same_week and w_closes:
-                w_closes[-1] = float(bar["close"])
+                w_closes[-1] = bar_close
             else:
-                w_closes.append(float(bar["close"]))
+                w_closes.append(bar_close)
             w_ema4 = compute_ema_series(w_closes, 4)[-1]
             w_ema7 = compute_ema_series(w_closes, 7)[-1]
             if w_ema4 is None or w_ema7 is None or w_ema4 >= w_ema7:
-                continue
-
-            # Bearish Futures Entry Trigger: Cross below Spot 1st 1H (09:15) Candle Low
-            if float(bar["low"]) >= first_1h_low:
                 continue
 
             entry_price = round(min(float(bar["open"]), first_1h_low), 2)
@@ -3356,7 +3471,10 @@ def _backtest_bearish_futures_symbol(
                     exit_reason = "1H Close > VWAP SL"
                     break
 
-            pnl_pct = round(((entry_price - exit_price) / entry_price) * 100.0, 2)
+            pnl_pts = round(entry_price - exit_price, 2)
+            pnl_pct = round((pnl_pts / entry_price) * 100.0, 2)
+            lot_sz = get_nse_lot_size(symbol, entry_price)
+            pnl_val = round(pnl_pts * lot_sz, 2)
             trades.append(
                 {
                     "date": day,
@@ -3370,7 +3488,10 @@ def _backtest_bearish_futures_symbol(
                     "targetPrice": round(float(target_price), 2),
                     "exitTime": exit_time,
                     "exitPrice": round(exit_price, 2),
+                    "lotSize": lot_sz,
+                    "pnlPoints": pnl_pts,
                     "pnlPct": pnl_pct,
+                    "pnlValue": pnl_val,
                     "exitReason": exit_reason,
                 }
             )
@@ -3389,6 +3510,7 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     require_vwap_angle = bool(cfg.get("requireVwapAngle", True))
     require_vwap_touch = bool(cfg.get("requireVwapTouch", True))
     require_vwap_sl = bool(cfg.get("requireVwapSl", True))
+    require_move_150 = bool(cfg.get("requireMove150", False))
     try:
         min_close = max(1.0, float(cfg.get("minClose", 100.0)))
     except (TypeError, ValueError):
@@ -3405,9 +3527,12 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     else:
         universe_label, targets = build_universe(universe_id, custom_symbols)
 
+    # Warm NSE F&O lot size map once before spawning worker threads
+    fetch_live_nse_fno_lot_map(use_cache=use_cache)
+
     all_trades: List[Dict[str, Any]] = []
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         if strategy == "bearish_futures":
             futs = [
                 pool.submit(
@@ -3417,6 +3542,7 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     min_volume,
                     require_vwap_sl,
                     use_cache,
+                    require_move_150,
                 )
                 for sym, _ in targets
             ]
@@ -3429,6 +3555,7 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     require_vwap_angle,
                     require_vwap_touch,
                     use_cache,
+                    require_move_150,
                 )
                 for sym, _ in targets
             ]
@@ -3452,11 +3579,22 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     gross_loss = abs(sum(losses))
     profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 0 else (round(gross_profit, 2) if gross_profit > 0 else 0.0)
 
-    # Max drawdown across chronological trades
+    win_vals = [float(t.get("pnlValue") or 0.0) for t in all_trades if float(t.get("pnlValue") or 0.0) > 0]
+    loss_vals = [float(t.get("pnlValue") or 0.0) for t in all_trades if float(t.get("pnlValue") or 0.0) < 0]
+    total_profit_val = round(sum(win_vals), 2)
+    total_loss_val = round(abs(sum(loss_vals)), 2)
+    net_pnl_val = round(sum(float(t.get("pnlValue") or 0.0) for t in all_trades), 2)
+    avg_win_val = round(sum(win_vals) / len(win_vals), 2) if win_vals else 0.0
+    avg_loss_val = round(sum(loss_vals) / len(loss_vals), 2) if loss_vals else 0.0
+
+    # Max drawdown across chronological trades (% and INR value)
     chrono = list(reversed(all_trades))
     equity = 0.0
     peak = 0.0
     max_dd = 0.0
+    eq_val = 0.0
+    peak_val = 0.0
+    max_dd_val = 0.0
     for t in chrono:
         equity += t["pnlPct"]
         if equity > peak:
@@ -3465,18 +3603,30 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if dd > max_dd:
             max_dd = dd
 
+        eq_val += float(t.get("pnlValue") or 0.0)
+        if eq_val > peak_val:
+            peak_val = eq_val
+        dd_v = peak_val - eq_val
+        if dd_v > max_dd_val:
+            max_dd_val = dd_v
+
+    end_date_str = datetime.now(IST_TZ).strftime("%Y-%m-%d")
+    start_date_str = (datetime.now(IST_TZ) - timedelta(days=365)).strftime("%Y-%m-%d")
+    move_tag = " · ±1.50% Move Filter" if require_move_150 else ""
+
     return {
         "strategy": strategy,
         "mode": mode,
         "universeLabel": universe_label,
         "windowNote": (
-            "60 Calendar Days · Bearish Futures (D/W EMA 4<7 + Spot 1st 1H Low Cross)"
+            f"Last 1 Year ({start_date_str} to {end_date_str}) · Bearish Futures (D/W EMA 4<7 + Spot 1st 1H Low Cross){move_tag}"
             if strategy == "bearish_futures"
-            else "60 Calendar Days (1-Hour Candles)"
+            else f"Last 1 Year ({start_date_str} to {end_date_str}) · 1-Hour Candles{move_tag}"
         ),
         "requireVwapAngle": require_vwap_angle,
         "requireVwapTouch": require_vwap_touch,
         "requireVwapSl": require_vwap_sl,
+        "requireMove150": require_move_150,
         "totalTrades": total_trades,
         "wins": len(wins),
         "losses": len(losses),
@@ -3486,6 +3636,12 @@ def run_backtest(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         "avgLossPct": avg_loss,
         "profitFactor": profit_factor,
         "maxDrawdownPct": round(max_dd, 2),
+        "totalProfitValue": total_profit_val,
+        "totalLossValue": total_loss_val,
+        "netPnlValue": net_pnl_val,
+        "avgWinValue": avg_win_val,
+        "avgLossValue": avg_loss_val,
+        "maxDrawdownValue": round(max_dd_val, 2),
         "durationMs": int((time.time() - start) * 1000),
         "trades": all_trades,
     }
@@ -5180,7 +5336,11 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.sectors:
-        output = {"sectorSummary": fetch_sector_rankings("latest", use_cache=not args.force)}
+        market_info = get_market_status(use_cache=not args.force)
+        output = {
+            "sectorSummary": fetch_sector_rankings("latest", use_cache=not args.force),
+            **market_info,
+        }
         sys.stdout.write(json.dumps(output))
         sys.stdout.flush()
         return

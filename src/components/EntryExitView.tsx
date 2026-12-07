@@ -32,6 +32,7 @@ import {
   getNotificationPermissionState,
   hasAlertBeenReceived,
   isBearishCrossCurrent,
+  isLiveNseSession,
   markAlertsReceived,
   playOptionVwapTouchChime,
   requestDesktopNotificationPermission,
@@ -129,6 +130,7 @@ interface EntryExitViewProps {
   preferredStrikeKey?: OptionChartKey | null;
   preferredMode?: ScanMode | null;
   preferredSignalSlot?: string | null;
+  isMarketLive?: boolean;
   audioAlertsEnabled?: boolean;
   onToggleAudioAlerts?: () => void;
   onSelectSymbol: (symbol: string) => void;
@@ -167,6 +169,7 @@ export function EntryExitView({
   preferredStrikeKey = null,
   preferredMode = null,
   preferredSignalSlot = null,
+  isMarketLive,
   audioAlertsEnabled = true,
   onToggleAudioAlerts,
   onSelectSymbol,
@@ -234,6 +237,11 @@ export function EntryExitView({
     scanData?.mode ??
     scanMode;
   const isBullish = effectiveMode === 'bullish';
+  const effectiveMarketLive =
+    (isMarketLive ?? true) &&
+    isLiveNseSession(
+      intraday?.marketStatus ?? scanData?.marketStatus ?? bearishFuturesData?.marketStatus
+    );
 
   const [selectedStrikeKey, setSelectedStrikeKey] = useState<OptionChartKey>(
     localStrikeOverride ??
@@ -563,23 +571,25 @@ export function EntryExitView({
                 ? 'bearish_futures'
                 : `fno_scanner:${a.signalSlot || activeSignalSlot}`
             }:${a.symbol}:${a.contract}`;
-          const newlyTriggered = payload.alerts.filter((a) => {
-            const moveOk =
-              a.spotMove150Passed ??
-              passesEntryMove150(a.spotChangePct ?? a.changePct, a.mode);
-            if (!a.touchedVwap || !moveOk || hasAlertBeenReceived(sessionAlertKey(a))) return false;
-            if (a.sourceScanner === 'bearish_futures') {
-              const crossTime =
-                a.vwapHitAt ?? a.first1hLowBrokenAt ?? a.optFirst1hHighBrokenAt;
-              return isBearishCrossCurrent(
-                crossTime,
-                a.sessionDate || sessionDay,
-                bearishFuturesData?.marketStatus,
-                60
-              );
-            }
-            return true;
-          });
+          const newlyTriggered = effectiveMarketLive
+            ? payload.alerts.filter((a) => {
+                const moveOk =
+                  a.spotMove150Passed ??
+                  passesEntryMove150(a.spotChangePct ?? a.changePct, a.mode);
+                if (!a.touchedVwap || !moveOk || hasAlertBeenReceived(sessionAlertKey(a))) return false;
+                if (a.sourceScanner === 'bearish_futures') {
+                  const crossTime =
+                    a.vwapHitAt ?? a.first1hLowBrokenAt ?? a.optFirst1hHighBrokenAt;
+                  return isBearishCrossCurrent(
+                    crossTime,
+                    a.sessionDate || sessionDay,
+                    bearishFuturesData?.marketStatus,
+                    60
+                  );
+                }
+                return true;
+              })
+            : [];
           if (newlyTriggered.length > 0) {
             markAlertsReceived(newlyTriggered.map(sessionAlertKey));
             if (audioAlertsEnabled) {
@@ -693,7 +703,7 @@ export function EntryExitView({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sharedFnoAlerts, scanSymbolsKey, bfSymbolsKey, activeSignalSlot, scanData?.mode, scanMode, audioAlertsEnabled, activeStrategy, onTriggerAlertPopup]
+    [sharedFnoAlerts, scanSymbolsKey, bfSymbolsKey, activeSignalSlot, scanData?.mode, scanMode, audioAlertsEnabled, activeStrategy, effectiveMarketLive, onTriggerAlertPopup]
   );
 
   useEffect(() => {
@@ -705,13 +715,13 @@ export function EntryExitView({
   }, [fetchBatchEntryAlerts]);
 
   useEffect(() => {
-    if (!livePolling || activeStrategy === 'swing_screener') return;
+    if (!livePolling || !effectiveMarketLive || activeStrategy === 'swing_screener') return;
     const timer = window.setInterval(() => {
       void fetchIntraday(false, true, true);
       void fetchBatchEntryAlerts(false, true, true);
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [livePolling, activeStrategy, fetchIntraday, fetchBatchEntryAlerts]);
+  }, [livePolling, effectiveMarketLive, activeStrategy, fetchIntraday, fetchBatchEntryAlerts]);
 
   useEffect(() => {
     if (!shouldScrollToEntryRef.current || !intraday) return;
@@ -912,14 +922,16 @@ export function EntryExitView({
           ? spot1hBrokenAt
           : opt1hBrokenAt
         : spot1hBrokenAt ?? opt1hBrokenAt;
-    const isFreshAlertWindow = isActiveBfContext
-      ? isBearishCrossCurrent(
-          bfHitTime,
-          intraday.sessionDate,
-          intraday.marketStatus,
-          60
-        )
-      : true;
+    const isFreshAlertWindow =
+      effectiveMarketLive &&
+      (isActiveBfContext
+        ? isBearishCrossCurrent(
+            bfHitTime,
+            intraday.sessionDate,
+            intraday.marketStatus,
+            60
+          )
+        : true);
 
     const sessionAlertKey = `entry:${intraday.sessionDate}:${
       isActiveBfContext ? 'bearish_futures' : `fno_scanner:${sigSlotStr}`
@@ -995,7 +1007,7 @@ export function EntryExitView({
         setEntryAlertDismissed(true);
       }
     }
-  }, [intraday, activeOptChart, activeSignalSlot, audioAlertsEnabled, optionEntryPremium, optionTargetPremium, isActiveBfContext, matchedInBf, effectiveMode, onTriggerAlertPopup]);
+  }, [intraday, activeOptChart, activeSignalSlot, audioAlertsEnabled, optionEntryPremium, optionTargetPremium, isActiveBfContext, matchedInBf, effectiveMode, effectiveMarketLive, onTriggerAlertPopup]);
 
   const angleReady = Boolean(
     intraday?.vwapAngle &&

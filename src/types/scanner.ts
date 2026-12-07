@@ -329,7 +329,10 @@ export interface BacktestTrade {
   targetPrice: number;
   exitTime: string;
   exitPrice: number;
+  lotSize?: number;
+  pnlPoints?: number;
   pnlPct: number;
+  pnlValue?: number;
   exitReason: string;
 }
 
@@ -343,6 +346,7 @@ export interface BacktestResponse {
   requireVwapAngle: boolean;
   requireVwapTouch: boolean;
   requireVwapSl?: boolean;
+  requireMove150?: boolean;
   totalTrades: number;
   wins: number;
   losses: number;
@@ -352,6 +356,12 @@ export interface BacktestResponse {
   avgLossPct: number;
   profitFactor: number;
   maxDrawdownPct: number;
+  totalProfitValue?: number;
+  totalLossValue?: number;
+  netPnlValue?: number;
+  avgWinValue?: number;
+  avgLossValue?: number;
+  maxDrawdownValue?: number;
   durationMs: number;
   trades: BacktestTrade[];
 }

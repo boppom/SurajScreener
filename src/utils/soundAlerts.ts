@@ -181,6 +181,7 @@ const memorySeenAlerts = new Set<string>();
 
 export function getIstNowParts(): {
   dateStr: string;
+  dayOfWeek: number;
   minutesOfDay: number;
   hhmm: string;
 } {
@@ -193,14 +194,32 @@ export function getIstNowParts(): {
   const min = ist.getMinutes();
   return {
     dateStr: `${yyyy}-${mm}-${dd}`,
+    dayOfWeek: ist.getDay(),
     minutesOfDay: hh * 60 + min,
     hhmm: `${String(hh).padStart(2, '0')}:${String(min).padStart(2, '0')}`,
   };
 }
 
 /**
- * Bearish Futures alerts only fire for current crosses within `maxAgeMinutes` (default 60 min).
- * Any cross from earlier in the morning (> 1 hour ago) or a previous session is suppressed.
+ * True only during weekday NSE equity/F&O trading hours (Mon-Fri, 09:15 to 15:30 IST).
+ */
+export function isIstWeekdayMarketHours(): boolean {
+  const ist = getIstNowParts();
+  const isWeekday = ist.dayOfWeek >= 1 && ist.dayOfWeek <= 5;
+  return isWeekday && ist.minutesOfDay >= 9 * 60 + 15 && ist.minutesOfDay <= 15 * 60 + 30;
+}
+
+/**
+ * Authoritative live check combining NSE IST hours + backend holiday/session status.
+ */
+export function isLiveNseSession(marketStatus?: 'LIVE' | 'CLOSED' | string | null): boolean {
+  if (marketStatus === 'CLOSED') return false;
+  return isIstWeekdayMarketHours();
+}
+
+/**
+ * Bearish Futures alerts only fire when market is LIVE and cross occurred within `maxAgeMinutes` (default 60 min).
+ * Any cross from earlier in the morning (> 1 hour ago), weekend/holiday, or closed session is suppressed.
  */
 export function isBearishCrossCurrent(
   crossTime: string | null | undefined,
@@ -208,6 +227,7 @@ export function isBearishCrossCurrent(
   marketStatus?: 'LIVE' | 'CLOSED' | string,
   maxAgeMinutes = 60
 ): boolean {
+  if (!isLiveNseSession(marketStatus)) return false;
   if (!crossTime) return false;
   const match = String(crossTime).trim().match(/^(\d{1,2}):(\d{2})/);
   if (!match) return false;
@@ -217,9 +237,6 @@ export function isBearishCrossCurrent(
 
   const ist = getIstNowParts();
   if (sessionDate && sessionDate.slice(0, 10) !== ist.dateStr) {
-    return false;
-  }
-  if (marketStatus === 'CLOSED' && ist.minutesOfDay > 15 * 60 + 30 + maxAgeMinutes) {
     return false;
   }
   const crossMinutes = crossH * 60 + crossM;

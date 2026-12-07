@@ -96,7 +96,11 @@ class handler(BaseHTTPRequestHandler):
 
             if route == "/api/sectors":
                 force = (query.get("force", [""])[0]).lower() == "true"
-                data = {"sectorSummary": scanner.fetch_sector_rankings("latest", use_cache=not force)}
+                market_info = scanner.get_market_status(use_cache=not force)
+                data = {
+                    "sectorSummary": scanner.fetch_sector_rankings("latest", use_cache=not force),
+                    **market_info,
+                }
                 self._send_json(200, data)
                 return
 

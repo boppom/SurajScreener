@@ -29,10 +29,21 @@ export function BacktestView({
   const [minClose, setMinClose] = useState<number>(100);
   const [minVolume, setMinVolume] = useState<number>(500000);
   const [requireVwapSl, setRequireVwapSl] = useState<boolean>(true);
+  const [requireMove150, setRequireMove150] = useState<boolean>(false);
+  const [lotsPerTrade, setLotsPerTrade] = useState<number>(1);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<BacktestResponse | null>(null);
+
+  const formatInrSigned = (val: number) => {
+    const absStr = Math.abs(Math.round(val)).toLocaleString('en-IN');
+    if (val > 0) return `+₹${absStr}`;
+    if (val < 0) return `-₹${absStr}`;
+    return '₹0';
+  };
+
+  const formatInrAbs = (val: number) => `₹${Math.abs(Math.round(val)).toLocaleString('en-IN')}`;
 
   useEffect(() => {
     if (strategySyncTick > 0) {
@@ -67,6 +78,7 @@ export function BacktestView({
           minClose,
           minVolume,
           requireVwapSl,
+          requireMove150,
         }),
       });
       const payload = await res.json();
@@ -95,7 +107,10 @@ export function BacktestView({
       'Target Price',
       'Exit Time',
       'Exit Price',
+      'Lot Size',
+      'Lots',
       'Return %',
+      'P&L (INR)',
       'Exit Reason',
     ];
     const rows = data.trades.map((t) => [
@@ -110,7 +125,10 @@ export function BacktestView({
       t.targetPrice.toFixed(2),
       t.exitTime,
       t.exitPrice.toFixed(2),
+      String(t.lotSize ?? ''),
+      String(lotsPerTrade),
       t.pnlPct.toFixed(2),
+      ((t.pnlValue ?? 0) * lotsPerTrade).toFixed(2),
       t.exitReason,
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -118,7 +136,7 @@ export function BacktestView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `nse_1h_backtest_${data.mode}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `nse_1y_backtest_${data.mode}_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -128,7 +146,7 @@ export function BacktestView({
       <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
         <aside className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
           <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">60-Day 1H Backtest</h2>
+            <h2 className="text-sm font-semibold text-slate-900">1-Year 1H Backtest</h2>
           </div>
           <div className="p-5 space-y-5">
           <div>
@@ -236,6 +254,30 @@ export function BacktestView({
             </div>
           )}
 
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="bt-lots"
+                className="text-xs font-medium text-slate-700"
+              >
+                Position Size (NSE Lots)
+              </label>
+              <span className="text-[11px] font-mono text-slate-500">
+                1 Lot = NSE F&amp;O Qty
+              </span>
+            </div>
+            <input
+              id="bt-lots"
+              type="number"
+              min={1}
+              max={100}
+              step={1}
+              value={lotsPerTrade}
+              onChange={(e) => setLotsPerTrade(Math.max(1, Math.min(100, Math.round(Number(e.target.value) || 1))))}
+              className="w-full px-3 py-1.5 text-sm font-mono border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
           {strategy === 'bearish_futures' ? (
             <div className="border-t border-slate-200 pt-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -285,6 +327,16 @@ export function BacktestView({
                 Exit if 1H Close &gt; Spot VWAP (plus 09:15 High SL)
               </label>
 
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireMove150}
+                  onChange={(e) => setRequireMove150(e.target.checked)}
+                  className="rounded border-slate-300 text-red-600 focus:ring-red-600"
+                />
+                Require Stock Move &le; -1.50% (Entry Filter)
+              </label>
+
               <button
                 type="button"
                 onClick={() => void runBacktest()}
@@ -292,7 +344,7 @@ export function BacktestView({
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-sm font-medium bg-red-700 text-white rounded-md hover:bg-red-800 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {loading ? 'Backtesting Bearish Futures...' : 'Run Bearish Futures Backtest'}
+                {loading ? 'Running 1Y Backtest...' : 'Run 1-Year Bearish Backtest'}
               </button>
             </div>
           ) : (
@@ -317,6 +369,16 @@ export function BacktestView({
                 Require 1H Candle VWAP Touch
               </label>
 
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={requireMove150}
+                  onChange={(e) => setRequireMove150(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                />
+                Require Stock Move {mode === 'bullish' ? '≥ +1.50%' : '≤ -1.50%'}
+              </label>
+
               <button
                 type="button"
                 onClick={() => void runBacktest()}
@@ -324,7 +386,7 @@ export function BacktestView({
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {loading ? 'Running 60D Backtest...' : 'Run 60-Day Backtest'}
+                {loading ? 'Running 1Y Backtest...' : 'Run 1-Year Backtest'}
               </button>
             </div>
           )}
@@ -343,8 +405,8 @@ export function BacktestView({
               <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-base font-bold text-slate-900 tracking-tight">
                   {strategy === 'bearish_futures'
-                    ? 'Bearish Futures 60-Day Strategy Backtester'
-                    : 'Historical 1-Hour Spot Strategy Backtester'}
+                    ? 'Bearish Futures 1-Year Strategy Backtester'
+                    : 'F&O 1H Scanner 1-Year Strategy Backtester'}
                 </h2>
                 <button
                   type="button"
@@ -356,17 +418,17 @@ export function BacktestView({
                   }`}
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  {strategy === 'bearish_futures' ? 'Run Bearish Futures Backtest' : 'Run 60-Day Backtest'}
+                  {strategy === 'bearish_futures' ? 'Run 1-Year Bearish Backtest' : 'Run 1-Year Backtest'}
                 </button>
               </div>
               <div className="p-6 space-y-3">
               <p className="text-sm text-slate-600 max-w-2xl leading-relaxed">
                 {strategy === 'bearish_futures'
-                  ? 'Simulates the Bearish Futures strategy over the last 60 calendar days of 1-hour NSE bars: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, and intraday entry when Spot crosses below the 1st 1-hour (09:15) low from 10:15 onward.'
-                  : 'Simulates the past 60 calendar days of 1-hour NSE bars (Yahoo Finance 1H limit) across your selected basket. On each session from 10:15 AM onward, it checks all 14 screener conditions, VWAP touch, and the 45° VWAP angle before logging target/SL outcomes on the Spot chart.'}
+                  ? 'Simulates the Bearish Futures strategy over the last 1 year (365 calendar days) of 1-hour NSE bars: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, and intraday entry when Spot crosses below the 1st 1-hour (09:15) low from 10:15 onward.'
+                  : 'Simulates the last 1 year (365 calendar days) of 1-hour NSE bars across your selected basket. On each session from 10:15 AM onward, it checks all 14 screener conditions, VWAP touch, and the 45° VWAP angle before logging target/SL outcomes on the Spot chart.'}
               </p>
               <p className="text-xs text-slate-500">
-                Note: Results measure underlying Spot equity return percentages. Historical NSE Option strike tick premiums require a broker historical options feed (such as Fyers API when connected).
+                Note: Results measure underlying Spot equity return percentages across ~250 NSE trading sessions. Historical NSE Option strike tick premiums require a broker historical options feed.
               </p>
               </div>
             </div>
@@ -375,60 +437,109 @@ export function BacktestView({
           {loading && (
             <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-8 text-sm text-slate-600">
               {strategy === 'bearish_futures'
-                ? 'Evaluating 60 days of Weekly/Daily EMA(4)<EMA(7), prior Day Low breaks, and post-09:15 1H Low crosses...'
-                : 'Evaluating 60 days of 1-hour bars, VWAP slope angles, and Fibonacci Pivot exits...'}
+                ? 'Evaluating 1 year (365 days) of Weekly/Daily EMA(4)<EMA(7), prior Day Low breaks, and post-09:15 1H Low crosses...'
+                : 'Evaluating 1 year (365 days) of 1-hour bars, 14 rules, VWAP slope angles, and Fibonacci Pivot exits...'}
             </div>
           )}
 
           {data && !loading && (
             <>
-              <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-                <div className="p-4">
-                  <div className="text-xs text-slate-500">Total Trades (60D)</div>
-                  <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                    {data.totalTrades}
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {data.wins} Wins · {data.losses} Losses
-                  </div>
-                </div>
+              {(() => {
+                const profitVal = (data.totalProfitValue ?? 0) * lotsPerTrade;
+                const lossVal = (data.totalLossValue ?? 0) * lotsPerTrade;
+                const netVal = (data.netPnlValue ?? (profitVal - lossVal) / lotsPerTrade) * lotsPerTrade;
+                const maxDdVal = (data.maxDrawdownValue ?? 0) * lotsPerTrade;
+                const avgWinVal = (data.avgWinValue ?? 0) * lotsPerTrade;
+                const avgLossVal = (data.avgLossValue ?? 0) * lotsPerTrade;
+                return (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                      <div className="p-4">
+                        <div className="text-xs font-medium text-slate-500">
+                          Net Profit &amp; Loss ({lotsPerTrade} Lot{lotsPerTrade > 1 ? 's' : ''})
+                        </div>
+                        <div
+                          className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
+                            netVal >= 0 ? 'text-green-700' : 'text-red-700'
+                          }`}
+                        >
+                          {formatInrSigned(netVal)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                          {data.totalReturnPct >= 0 ? '+' : ''}
+                          {data.totalReturnPct.toFixed(2)}% Spot Return · {data.universeLabel}
+                        </div>
+                      </div>
 
-                <div className="p-4">
-                  <div className="text-xs text-slate-500">Win Rate</div>
-                  <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                    {data.winRatePct.toFixed(1)}%
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Avg Win {data.avgWinPct >= 0 ? '+' : ''}
-                    {data.avgWinPct.toFixed(2)}% / Loss {data.avgLossPct.toFixed(2)}%
-                  </div>
-                </div>
+                      <div className="p-4">
+                        <div className="text-xs font-medium text-slate-500">
+                          Total Profit ({data.wins} Wins)
+                        </div>
+                        <div className="text-2xl font-bold font-mono tabular-nums text-green-700 mt-1">
+                          +{formatInrAbs(profitVal)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                          Avg Win: +{formatInrAbs(avgWinVal)} (+{data.avgWinPct.toFixed(2)}%)
+                        </div>
+                      </div>
 
-                <div className="p-4">
-                  <div className="text-xs text-slate-500">Cumulative Spot Return</div>
-                  <div
-                    className={`text-2xl font-semibold font-mono tabular-nums mt-1 ${
-                      data.totalReturnPct >= 0 ? 'text-green-700' : 'text-red-700'
-                    }`}
-                  >
-                    {data.totalReturnPct >= 0 ? '+' : ''}
-                    {data.totalReturnPct.toFixed(2)}%
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {data.universeLabel}
-                  </div>
-                </div>
+                      <div className="p-4">
+                        <div className="text-xs font-medium text-slate-500">
+                          Total Loss ({data.losses} Losses)
+                        </div>
+                        <div className="text-2xl font-bold font-mono tabular-nums text-red-700 mt-1">
+                          -{formatInrAbs(lossVal)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                          Avg Loss: -{formatInrAbs(avgLossVal)} ({data.avgLossPct.toFixed(2)}%)
+                        </div>
+                      </div>
+                    </div>
 
-                <div className="p-4">
-                  <div className="text-xs text-slate-500">Profit Factor / Max DD</div>
-                  <div className="text-2xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
-                    {data.profitFactor.toFixed(2)}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                      <div className="p-4">
+                        <div className="text-xs text-slate-500">Total Trades (1Y)</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                          {data.totalTrades}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {data.wins} Wins · {data.losses} Losses
+                        </div>
+                      </div>
+
+                      <div className="p-4">
+                        <div className="text-xs text-slate-500">Win Rate</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                          {data.winRatePct.toFixed(1)}%
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          1-Hour NSE Futures Basis
+                        </div>
+                      </div>
+
+                      <div className="p-4">
+                        <div className="text-xs text-slate-500">Profit Factor</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                          {data.profitFactor.toFixed(2)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                          Gross Win / Gross Loss
+                        </div>
+                      </div>
+
+                      <div className="p-4">
+                        <div className="text-xs text-slate-500">Max Drawdown</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-red-700 mt-1">
+                          -{formatInrAbs(maxDdVal)}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                          -{data.maxDrawdownPct.toFixed(2)}% peak-to-trough
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                    Max Drawdown: -{data.maxDrawdownPct.toFixed(2)}%
-                  </div>
-                </div>
-              </div>
+                );
+              })()}
 
               <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4">
@@ -448,7 +559,7 @@ export function BacktestView({
 
                 {data.trades.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">
-                    No trades matched all 14 rules + entry conditions over the last 60 days. Try disabling VWAP touch or switching baskets.
+                    No trades matched all conditions over the last 1 year. Try disabling VWAP touch or switching baskets.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
@@ -465,53 +576,70 @@ export function BacktestView({
                             {data.strategy === 'bearish_futures' ? '1H Low & Target' : 'Pivot / Target'}
                           </th>
                           <th className="py-2.5 px-3">Exit</th>
+                          <th className="py-2.5 px-3 text-right">P&amp;L (₹ / Lot)</th>
                           <th className="py-2.5 px-3 text-right">Spot %</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-xs">
-                        {data.trades.map((t, idx) => (
-                          <tr key={`${t.date}-${t.symbol}-${idx}`} className="hover:bg-slate-50">
-                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
-                              {t.date}
-                            </td>
-                            <td className="py-2.5 px-3 font-semibold text-slate-900">
-                              {t.symbol}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
-                              {t.entryTime}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                              {t.entryPrice.toFixed(2)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-700">
-                              {t.vwapAtEntry.toFixed(2)}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-800">
-                              {t.vwapAngleDeg >= 0 ? '+' : ''}
-                              {t.vwapAngleDeg.toFixed(1)}°
-                            </td>
-                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
-                              <div>{t.pivotRef}</div>
-                              <div className="text-[11px] text-slate-400">
-                                Tgt ₹{t.targetPrice.toFixed(1)}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3 text-slate-700">
-                              <div>{t.exitReason}</div>
-                              <div className="text-[11px] font-mono text-slate-400">
-                                {t.exitTime} @ ₹{t.exitPrice.toFixed(2)}
-                              </div>
-                            </td>
-                            <td
-                              className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                                t.pnlPct >= 0 ? 'text-green-700' : 'text-red-700'
-                              }`}
-                            >
-                              {t.pnlPct >= 0 ? '+' : ''}
-                              {t.pnlPct.toFixed(2)}%
-                            </td>
-                          </tr>
-                        ))}
+                        {data.trades.map((t, idx) => {
+                          const tradeVal = (t.pnlValue ?? 0) * lotsPerTrade;
+                          const qtyTotal = (t.lotSize ?? 0) * lotsPerTrade;
+                          return (
+                            <tr key={`${t.date}-${t.symbol}-${idx}`} className="hover:bg-slate-50">
+                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                                {t.date}
+                              </td>
+                              <td className="py-2.5 px-3 font-semibold text-slate-900">
+                                <div>{t.symbol}</div>
+                                {qtyTotal > 0 && (
+                                  <div className="text-[10px] font-mono font-normal text-slate-400">
+                                    Qty {qtyTotal}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                                {t.entryTime}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                                {t.entryPrice.toFixed(2)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-700">
+                                {t.vwapAtEntry.toFixed(2)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-800">
+                                {t.vwapAngleDeg >= 0 ? '+' : ''}
+                                {t.vwapAngleDeg.toFixed(1)}°
+                              </td>
+                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
+                                <div>{t.pivotRef}</div>
+                                <div className="text-[11px] text-slate-400">
+                                  Tgt ₹{t.targetPrice.toFixed(1)}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-700">
+                                <div>{t.exitReason}</div>
+                                <div className="text-[11px] font-mono text-slate-400">
+                                  {t.exitTime} @ ₹{t.exitPrice.toFixed(2)}
+                                </div>
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
+                                  tradeVal >= 0 ? 'text-green-700' : 'text-red-700'
+                                }`}
+                              >
+                                {formatInrSigned(tradeVal)}
+                              </td>
+                              <td
+                                className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                                  t.pnlPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                }`}
+                              >
+                                {t.pnlPct >= 0 ? '+' : ''}
+                                {t.pnlPct.toFixed(2)}%
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
