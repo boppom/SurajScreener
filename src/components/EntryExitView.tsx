@@ -1363,6 +1363,7 @@ export function EntryExitView({
             onClick={() => {
               setActiveStrategy('fno_scanner');
               setManualOverrideActive(false);
+              onSelectSymbol('');
               setActiveCardSource('fno_scanner');
               const fnoMode = scanData?.mode ?? scanMode;
               setLocalModeOverride(fnoMode);
@@ -1383,6 +1384,7 @@ export function EntryExitView({
             onClick={() => {
               setActiveStrategy('bearish_futures');
               setManualOverrideActive(false);
+              onSelectSymbol('');
               setActiveCardSource('bearish_futures');
               setLocalModeOverride('bearish');
               setLocalStrikeOverride('pe_atm');

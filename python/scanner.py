@@ -2609,6 +2609,66 @@ def evaluate_rule_snapshot(
     }
 
 
+def _get_recent_nse_trading_dates(use_cache: bool = True, count: int = 8) -> List[str]:
+    dates_set: set = set()
+    idx_1d = fetch_yahoo_bars("^NSEI", "1d", "1mo", use_cache=use_cache) or []
+    for b in idx_1d[-max(10, count + 2) :]:
+        if b.get("date"):
+            dates_set.add(str(b["date"]))
+    idx_1h = fetch_groww_cash_hourly("^NSEI", use_cache=use_cache, ttl_seconds=60) or []
+    for b in idx_1h:
+        if b.get("date"):
+            dates_set.add(str(b["date"]))
+    ordered = sorted(dates_set)
+    return ordered[-count:] if len(ordered) > count else ordered
+
+
+def _aggregate_hourly_into_daily_map(
+    hourly_bars: Optional[List[Dict[str, Any]]]
+) -> Dict[str, Dict[str, Any]]:
+    by_date: Dict[str, List[Dict[str, Any]]] = {}
+    for b in hourly_bars or []:
+        dt = str(b.get("date") or "")
+        if not dt or float(b.get("close") or 0) <= 0:
+            continue
+        by_date.setdefault(dt, []).append(b)
+    out: Dict[str, Dict[str, Any]] = {}
+    for dt, rows in by_date.items():
+        rows_sorted = sorted(rows, key=lambda x: (str(x.get("hhmm") or ""), int(x.get("ts") or 0)))
+        out[dt] = {
+            "ts": int(rows_sorted[-1].get("ts") or 0),
+            "date": dt,
+            "hhmm": "09:15",
+            "time": dt,
+            "open": round(float(rows_sorted[0]["open"]), 2),
+            "high": round(max(float(r["high"]) for r in rows_sorted), 2),
+            "low": round(min(float(r["low"]) for r in rows_sorted), 2),
+            "close": round(float(rows_sorted[-1]["close"]), 2),
+            "volume": sum(int(r.get("volume") or 0) for r in rows_sorted),
+        }
+    return out
+
+
+def _patch_missing_daily_bars(
+    daily_bars: List[Dict[str, Any]],
+    hourly_bars: Optional[List[Dict[str, Any]]],
+    max_date: Optional[str] = None,
+    overwrite_dates: Optional[set] = None,
+) -> List[Dict[str, Any]]:
+    by_date: Dict[str, Dict[str, Any]] = {}
+    for b in daily_bars:
+        dt = str(b.get("date") or "")
+        if dt and (max_date is None or dt <= max_date):
+            by_date[dt] = dict(b)
+    agg = _aggregate_hourly_into_daily_map(hourly_bars)
+    for dt, dbar in agg.items():
+        if max_date is not None and dt > max_date:
+            continue
+        if dt not in by_date or (overwrite_dates and dt in overwrite_dates):
+            by_date[dt] = dbar
+    return [by_date[k] for k in sorted(by_date.keys())]
+
+
 def _evaluate_symbol_impl(
     symbol: str,
     sector: str,
@@ -2617,6 +2677,7 @@ def _evaluate_symbol_impl(
     candle_slot: str = "latest",
     use_cache: bool = True,
     collect_all_slots: bool = False,
+    expected_dates: Optional[List[str]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     daily_bars = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
     hourly_bars = fetch_yahoo_bars(symbol, "1h", "60d", use_cache=use_cache)
@@ -2629,16 +2690,31 @@ def _evaluate_symbol_impl(
     latest_date = hourly_bars[-1]["date"]
     hourly_enriched_full = enrich_bars(hourly_bars, 20, 14)
 
+    daily_dates_set = {str(b.get("date") or "") for b in daily_bars}
+    missing_expected = [
+        d for d in (expected_dates or []) if d <= latest_date and d not in daily_dates_set
+    ]
+    if missing_expected:
+        groww_1h = fetch_groww_cash_hourly(symbol, use_cache=use_cache, ttl_seconds=30)
+        daily_bars = _patch_missing_daily_bars(
+            daily_bars,
+            groww_1h or hourly_bars,
+            max_date=latest_date,
+            overwrite_dates=set(missing_expected),
+        )
+
     def _build_daily_enriched(t_date: str) -> Optional[List[Dict[str, Any]]]:
         s_daily = [dict(b) for b in daily_bars if b["date"] <= t_date]
         if len(s_daily) < 22:
             return None
+        s_daily = _patch_missing_daily_bars(s_daily, hourly_bars, max_date=t_date)
         if s_daily[-1]["date"] < t_date:
             slot_bar = next((b for b in reversed(hourly_bars) if b["date"] == t_date), hourly_bars[-1])
             s_daily.append({**slot_bar, "date": t_date})
         return enrich_bars(s_daily, 20, 14)
 
     daily_enriched_latest = _build_daily_enriched(latest_date)
+    active_session_date = expected_dates[-1] if expected_dates else latest_date
 
     all_slots_cand: Optional[Dict[str, Any]] = None
     if collect_all_slots and daily_enriched_latest is not None:
@@ -2663,7 +2739,12 @@ def _evaluate_symbol_impl(
             if len(daily_enriched_latest) >= 2 and daily_enriched_latest[-2]["close"]:
                 prev_c_val = float(daily_enriched_latest[-2]["close"])
                 cur_c_val = float(daily_enriched_latest[-1]["close"])
-                latest_chg_pct = round(((cur_c_val - prev_c_val) / prev_c_val) * 100.0, 2)
+                if latest_date == active_session_date:
+                    gs_cand = fetch_groww_spot_quote(symbol, use_cache=use_cache, ttl_seconds=18)
+                    if gs_cand and gs_cand.get("ltp") and gs_cand.get("prevClose"):
+                        cur_c_val = float(gs_cand["ltp"])
+                        prev_c_val = float(gs_cand["prevClose"])
+                latest_chg_pct = round(((cur_c_val - prev_c_val) / prev_c_val) * 100.0, 2) if prev_c_val else 0.0
             all_slots_cand = {
                 "symbol": symbol,
                 "displaySymbol": display_name(symbol),
@@ -2707,6 +2788,11 @@ def _evaluate_symbol_impl(
     d_close = d_last["close"]
     h_close = h_last["close"]
     prev_close = d_prev["close"]
+    if candle_slot == "latest" and target_date == active_session_date:
+        gs_match = fetch_groww_spot_quote(symbol, use_cache=use_cache, ttl_seconds=18)
+        if gs_match and gs_match.get("ltp") and gs_match.get("prevClose"):
+            d_close = float(gs_match["ltp"])
+            prev_close = float(gs_match["prevClose"])
     change_pct = round(((d_close - prev_close) / prev_close) * 100.0, 2) if prev_close else 0.0
     pivots = compute_fibonacci_pivots(d_prev["high"], d_prev["low"], d_prev["close"])
 
@@ -2827,6 +2913,7 @@ def evaluate_hourly_vwap_pivot(
         hourly_bars[-1]["low"] = round(min(float(hourly_bars[-1]["low"]), live_ltp), 2)
 
     latest_date = hourly_bars[-1]["date"]
+    daily_bars = _patch_missing_daily_bars(daily_bars, hourly_bars, max_date=latest_date)
     prev_daily = next((b for b in reversed(daily_bars) if b["date"] < latest_date), daily_bars[-2])
     pivots = compute_fibonacci_pivots(prev_daily["high"], prev_daily["low"], prev_daily["close"])
 
@@ -3076,6 +3163,8 @@ def evaluate_hourly_vwap_pivot(
     sector_conf = compute_sector_confirmation(sym, raw_sector, mode, sector_summary)
     mkt_status = get_market_status(use_cache=use_cache, fallback_date=latest_date, fallback_bar_time=last_bar["time"])
     prev_close_val = round(float(prev_daily["close"]), 2) if prev_daily and prev_daily.get("close") else 0.0
+    if groww_spot and groww_spot.get("prevClose") and latest_date == mkt_status.get("lastTradingDate"):
+        prev_close_val = round(float(groww_spot["prevClose"]), 2)
     spot_change_pct = round(((spot_close - prev_close_val) / prev_close_val) * 100.0, 2) if prev_close_val else 0.0
     spot_move_150_ok = _passes_entry_move_150(spot_change_pct, mode)
 
@@ -3894,12 +3983,13 @@ def run_scan(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     all_hour_candidates: List[Dict[str, Any]] = []
 
     market_info = get_market_status(use_cache=use_cache)
+    expected_dates = _get_recent_nse_trading_dates(use_cache=use_cache)
     sector_summary = fetch_sector_rankings(candle_slot, use_cache=use_cache)
 
     max_workers = min(6, max(2, len(targets)))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         future_map = {
-            pool.submit(_evaluate_symbol_impl, sym, sec, mode, enabled_rules, candle_slot, use_cache, True): sym
+            pool.submit(_evaluate_symbol_impl, sym, sec, mode, enabled_rules, candle_slot, use_cache, True, expected_dates): sym
             for sym, sec in targets
         }
         for fut in concurrent.futures.as_completed(future_map):
@@ -5179,15 +5269,33 @@ def evaluate_bearish_futures_stock(
     min_volume: int = 500000,
     use_cache: bool = True,
     latest_session_date: Optional[str] = None,
+    expected_dates: Optional[List[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     daily_raw = fetch_yahoo_bars(symbol, "1d", "6mo", use_cache=use_cache)
     if not daily_raw or len(daily_raw) < 15:
         return None
     daily = [dict(b) for b in daily_raw]
 
-    # Sync today's live/latest session bar from Groww when Yahoo 1D lags behind intraday data
+    # Sync today's live/latest session bar AND any missing intermediate dates (e.g. yesterday if Yahoo 1D skipped it)
     last_daily_date = str(daily[-1].get("date") or "")
     target_date = latest_session_date or get_market_status(use_cache=use_cache).get("lastTradingDate") or last_daily_date
+    exp_dates = expected_dates if expected_dates is not None else _get_recent_nse_trading_dates(use_cache=use_cache)
+    daily_dates_set = {str(b.get("date") or "") for b in daily}
+    missing_prev_dates = [d for d in exp_dates if d < target_date and d not in daily_dates_set]
+
+    if missing_prev_dates:
+        gh_fill = fetch_groww_cash_hourly(symbol, use_cache=use_cache, ttl_seconds=22)
+        if not gh_fill:
+            gh_fill = fetch_yahoo_bars(symbol, "1h", "10d", use_cache=use_cache)
+        if gh_fill:
+            daily = _patch_missing_daily_bars(
+                daily,
+                gh_fill,
+                max_date=target_date,
+                overwrite_dates=set(missing_prev_dates),
+            )
+            last_daily_date = str(daily[-1].get("date") or "")
+
     if target_date > last_daily_date:
         gs = fetch_groww_spot_quote(symbol, use_cache=use_cache, ttl_seconds=18)
         gh = None if gs else fetch_groww_cash_hourly(symbol, use_cache=use_cache, ttl_seconds=22)
@@ -5425,6 +5533,7 @@ def run_bearish_futures_scan(config: Optional[Dict[str, Any]] = None) -> Dict[st
     results: List[Dict[str, Any]] = []
 
     latest_sess_date = market_info.get("lastTradingDate")
+    expected_dates = _get_recent_nse_trading_dates(use_cache=use_cache)
     max_workers = min(8, max(2, len(targets)))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = [
@@ -5436,6 +5545,7 @@ def run_bearish_futures_scan(config: Optional[Dict[str, Any]] = None) -> Dict[st
                 min_volume,
                 use_cache,
                 latest_sess_date,
+                expected_dates,
             )
             for sym, sec in targets
         ]
