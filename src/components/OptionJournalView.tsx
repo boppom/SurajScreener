@@ -438,54 +438,54 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 md:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y md:divide-y-0 md:divide-x divide-slate-200">
+      <div className="grid grid-cols-2 md:grid-cols-4 border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800">
         <div className="p-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Logged Trades</div>
-          <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Logged Trades</div>
+          <div className="text-2xl font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-1">
             {metrics.total}
           </div>
-          <div className="text-xs text-slate-600 mt-0.5">
+          <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
             {metrics.openCount} Open · {metrics.closedCount} Closed
           </div>
         </div>
         <div className="p-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Win Rate</div>
-          <div className="text-2xl font-semibold text-slate-900 font-mono tabular-nums mt-1">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Win Rate</div>
+          <div className="text-2xl font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-1">
             {metrics.winRate.toFixed(1)}%
           </div>
-          <div className="text-xs text-slate-600 mt-0.5">
+          <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
             Across closed option trades
           </div>
         </div>
         <div className="p-4">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Realized Net P&amp;L</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Realized Net P&amp;L</div>
           <div
             className={`text-2xl font-semibold font-mono tabular-nums mt-1 ${
-              metrics.totalPnl >= 0 ? 'text-green-700' : 'text-red-700'
+              metrics.totalPnl >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
             }`}
           >
             {metrics.totalPnl >= 0 ? '+' : ''}₹{metrics.totalPnl.toFixed(2)}
           </div>
-          <div className="text-xs text-slate-600 mt-0.5">
+          <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
             {metrics.closedCount} closed option trade{metrics.closedCount === 1 ? '' : 's'}
           </div>
         </div>
         <div className="p-4">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
               Open Live P&amp;L
             </span>
-            <span className="text-[11px] font-medium text-blue-700">
+            <span className="text-[11px] font-medium text-blue-700 dark:text-blue-400">
               Refreshes every 5 min
             </span>
           </div>
           <div
             className={`text-2xl font-semibold font-mono tabular-nums mt-1 ${
               metrics.openPnl === null
-                ? 'text-slate-400'
+                ? 'text-slate-400 dark:text-slate-500'
                 : metrics.openPnl >= 0
-                ? 'text-green-700'
-                : 'text-red-700'
+                ? 'text-green-700 dark:text-emerald-400'
+                : 'text-red-700 dark:text-red-400'
             }`}
           >
             {metrics.openCount === 0
@@ -496,7 +496,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                 : 'Pending'
               : `${metrics.openPnl >= 0 ? '+' : ''}₹${metrics.openPnl.toFixed(2)}`}
           </div>
-          <div className="text-xs text-slate-600 mt-0.5 font-mono tabular-nums">
+          <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
             {metrics.openCount === 0
               ? 'No open positions · Auto 5m refresh ready'
               : `Will refresh every 5 min · Next in ${formatCountdown(nextRefreshSec)}${
@@ -508,12 +508,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
 
       <form
         onSubmit={handleAddTrade}
-        className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden"
+        className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden"
       >
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">Log Option Trade</h2>
-            <p className="text-xs text-slate-600 mt-0.5">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Log Option Trade</h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
               Record your 10:15 VWAP &amp; Fibonacci Pivot option entry, Option 1st Candle Low stop-loss, and final exit.
             </p>
           </div>
@@ -521,14 +521,14 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
         <div className="p-5 space-y-4">
 
         {error && (
-          <div className="border border-red-200 bg-red-50 text-red-800 rounded px-3 py-2 text-xs">
+          <div className="border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 rounded px-3 py-2 text-xs">
             {error}
           </div>
         )}
 
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3">
           <div>
-            <label htmlFor="j-symbol" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-symbol" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Stock Symbol
             </label>
             <input
@@ -538,12 +538,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={symbol}
               onChange={(e) => setSymbol(e.target.value)}
               placeholder="RELIANCE"
-              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-contract" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-contract" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Option Strike
             </label>
             <input
@@ -553,12 +553,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={optionContract}
               onChange={(e) => setOptionContract(e.target.value)}
               placeholder="1380 CE"
-              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-type" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-type" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Option Type
             </label>
             <select
@@ -569,7 +569,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                 setOptionType(t);
                 setBias(t === 'CE' ? 'bullish' : 'bearish');
               }}
-              className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="CE">CE (Bullish)</option>
               <option value="PE">PE (Bearish)</option>
@@ -577,7 +577,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
           </div>
 
           <div>
-            <label htmlFor="j-date" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-date" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Trade Date
             </label>
             <input
@@ -585,12 +585,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               type="date"
               value={tradeDate}
               onChange={(e) => setTradeDate(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-time" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-time" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Entry Time
             </label>
             <input
@@ -599,12 +599,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={entryTime}
               onChange={(e) => setEntryTime(e.target.value)}
               placeholder="10:15"
-              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-qty" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-qty" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Qty / Lot
             </label>
             <input
@@ -614,12 +614,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               required
               value={qty}
               onChange={(e) => setQty(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-opt-entry" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-opt-entry" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Option Entry (₹)
             </label>
             <input
@@ -630,12 +630,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={optionEntry}
               onChange={(e) => setOptionEntry(e.target.value)}
               placeholder="28.50"
-              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-first-low" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-first-low" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Option 1st Candle Low SL
             </label>
             <input
@@ -645,12 +645,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={optionFirstLowSl}
               onChange={(e) => setOptionFirstLowSl(e.target.value)}
               placeholder="19.00"
-              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-opt-exit" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-opt-exit" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Option Exit (₹ optional)
             </label>
             <input
@@ -660,12 +660,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={optionExit}
               onChange={(e) => setOptionExit(e.target.value)}
               placeholder="Leave blank if open"
-              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-spot" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-spot" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Spot Price (₹)
             </label>
             <input
@@ -675,12 +675,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={spotEntry}
               onChange={(e) => setSpotEntry(e.target.value)}
               placeholder="1377.50"
-              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-vwap" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-vwap" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               VWAP / Pivot Ref
             </label>
             <input
@@ -689,19 +689,19 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               value={pivotRef ? `${vwapRef ? `VWAP ${vwapRef} · ` : ''}${pivotRef}` : vwapRef}
               onChange={(e) => setPivotRef(e.target.value)}
               placeholder="VWAP + PP"
-              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           <div>
-            <label htmlFor="j-reason" className="block text-[11px] font-medium text-slate-600 mb-1">
+            <label htmlFor="j-reason" className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
               Exit Reason
             </label>
             <select
               id="j-reason"
               value={exitReason}
               onChange={(e) => setExitReason(e.target.value)}
-              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="">Open / Pending</option>
               {EXIT_REASON_OPTIONS.map((opt) => (
@@ -719,12 +719,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Trade note (e.g. 10:15 candle touched VWAP near Fib PP, entered CE)"
-            className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[240px] px-3 py-2 min-h-[40px] text-sm sm:text-xs border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="flex-1 min-w-0 w-full sm:w-auto sm:min-w-[240px] px-3 py-2 min-h-[40px] text-sm sm:text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] w-full sm:w-auto text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 min-h-[44px] w-full sm:w-auto text-xs font-medium bg-slate-900 dark:bg-blue-600 text-white rounded-md hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             {saving ? 'Saving...' : 'Add Option Trade'}
@@ -733,9 +733,9 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
         </div>
       </form>
 
-      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="px-3.5 sm:px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md overflow-x-auto max-w-full">
+      <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+        <div className="px-3.5 sm:px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md overflow-x-auto max-w-full">
             {(
               [
                 ['all', 'All Trades'],
@@ -751,8 +751,8 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                 onClick={() => setFilter(key)}
                 className={`px-3 py-1.5 min-h-[38px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   filter === key
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 {label}
@@ -761,7 +761,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <span className="text-xs font-medium text-slate-600 font-mono tabular-nums">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400 font-mono tabular-nums">
               P&amp;L will refresh every 5 min
               {hasOpenTrades ? ` (${formatCountdown(nextRefreshSec)})` : ''}
             </span>
@@ -770,7 +770,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                 type="button"
                 onClick={() => void fetchLiveOpenPnl(undefined, true)}
                 disabled={refreshingPnl}
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshingPnl ? 'animate-spin' : ''}`} />
                 {refreshingPnl ? 'Refreshing...' : 'Refresh P&L'}
@@ -780,7 +780,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
               type="button"
               onClick={handleExportCsv}
               disabled={filteredEntries.length === 0}
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export Journal CSV
@@ -789,16 +789,16 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
         </div>
 
         {loading ? (
-          <div className="p-6 text-sm text-slate-500">Loading option journal...</div>
+          <div className="p-6 text-sm text-slate-500 dark:text-slate-400">Loading option journal...</div>
         ) : filteredEntries.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
             No option trades logged yet. Use the form above or click &ldquo;Log to Option Journal&rdquo; from the Entry &amp; Exit screen.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-2.5 px-3">Date / Time</th>
                   <th className="py-2.5 px-3">Stock &amp; Contract</th>
                   <th className="py-2.5 px-3">VWAP / Pivot Ref</th>
@@ -811,7 +811,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                 {filteredEntries.map((item) => {
                   const isClosed = item.status === 'CLOSED' && item.optionExit !== null;
                   const quote = !isClosed ? livePrices[item.id] : undefined;
@@ -826,14 +826,14 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                       : null;
 
                   return (
-                    <tr key={item.id} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 whitespace-nowrap">
+                    <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                         <div>{item.tradeDate}</div>
-                        <div className="text-[11px] text-slate-400">{item.entryTime} IST</div>
+                        <div className="text-[11px] text-slate-400 dark:text-slate-500">{item.entryTime} IST</div>
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-slate-900 font-mono">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100 font-mono">
                             {item.optionContract.toUpperCase().startsWith(item.symbol.toUpperCase())
                               ? item.optionContract
                               : `${item.symbol} ${item.optionContract}`}
@@ -846,52 +846,52 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                             }
                           />
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
                           {item.optionType === 'CE' ? 'Bullish CE' : 'Bearish PE'}
                           {item.notes ? ` · ${item.notes}` : ''}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                         <div>{item.spotEntry ? `Spot ₹${item.spotEntry.toFixed(1)}` : '-'}</div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-[11px] text-slate-400 dark:text-slate-500">
                           {item.vwapRef ? `VWAP ₹${item.vwapRef.toFixed(1)}` : ''}{' '}
                           {item.pivotRef ? `· ${item.pivotRef}` : ''}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                         {item.optionEntry.toFixed(2)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-red-700">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
                         {item.optionFirstLowSl !== null ? item.optionFirstLowSl.toFixed(2) : '-'}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                         {isClosed ? (
                           <span>{item.optionExit?.toFixed(2)}</span>
                         ) : quote ? (
                           <div>
-                            <div className="font-semibold text-blue-700">
+                            <div className="font-semibold text-blue-700 dark:text-blue-400">
                               ₹{quote.ltp.toFixed(2)}
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
                               {quote.priceSource}
                             </div>
                           </div>
                         ) : (
-                          <span className="text-slate-400">
+                          <span className="text-slate-400 dark:text-slate-500">
                             {refreshingPnl ? '...' : '-'}
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                         {item.qty}
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
                           pnl === null
-                            ? 'text-slate-400'
+                            ? 'text-slate-400 dark:text-slate-500'
                             : pnl >= 0
-                            ? 'text-green-700'
-                            : 'text-red-700'
+                            ? 'text-green-700 dark:text-emerald-400'
+                            : 'text-red-700 dark:text-red-400'
                         }`}
                       >
                         {pnl === null ? (
@@ -915,13 +915,13 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                       <td className="py-2.5 px-3">
                         <div
                           className={`font-medium ${
-                            item.status === 'OPEN' ? 'text-amber-700' : 'text-slate-800'
+                            item.status === 'OPEN' ? 'text-amber-700 dark:text-amber-400' : 'text-slate-800 dark:text-slate-200'
                           }`}
                         >
                           {item.status}
                         </div>
                         {item.exitReason && (
-                          <div className="text-[11px] text-slate-500">{item.exitReason}</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">{item.exitReason}</div>
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
@@ -933,12 +933,12 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                               value={closingPrice}
                               onChange={(e) => setClosingPrice(e.target.value)}
                               placeholder="Exit ₹"
-                              className="w-20 px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                              className="w-20 px-2 py-1 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
                             />
                             <select
                               value={closingReason}
                               onChange={(e) => setClosingReason(e.target.value)}
-                              className="px-1.5 py-1 text-[11px] border border-slate-300 rounded bg-white max-w-[130px]"
+                              className="px-1.5 py-1 text-[11px] border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 max-w-[130px]"
                             >
                               {EXIT_REASON_OPTIONS.map((opt) => (
                                 <option key={opt} value={opt}>
@@ -949,14 +949,14 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                             <button
                               type="button"
                               onClick={() => void handleCloseTrade(item.id)}
-                              className="px-2 py-1 text-[11px] font-medium bg-slate-900 text-white rounded"
+                              className="px-2 py-1 text-[11px] font-medium bg-slate-900 dark:bg-blue-600 text-white rounded hover:bg-slate-800 dark:hover:bg-blue-500 cursor-pointer"
                             >
                               Save
                             </button>
                             <button
                               type="button"
                               onClick={() => setClosingId(null)}
-                              className="px-2 py-1 text-[11px] text-slate-600"
+                              className="px-2 py-1 text-[11px] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -970,7 +970,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                                   setClosingId(item.id);
                                   setClosingPrice(quote ? quote.ltp.toFixed(2) : '');
                                 }}
-                                className="text-xs font-medium text-blue-600 hover:text-blue-800 cursor-pointer"
+                                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 cursor-pointer"
                               >
                                 Close Trade
                               </button>
@@ -978,7 +978,7 @@ export function OptionJournalView({ prefill, onClearPrefill }: OptionJournalView
                             <button
                               type="button"
                               onClick={() => void handleDeleteTrade(item.id)}
-                              className="text-slate-400 hover:text-red-700"
+                              className="text-slate-400 dark:text-slate-500 hover:text-red-700 dark:hover:text-red-400 cursor-pointer"
                               title="Delete entry"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

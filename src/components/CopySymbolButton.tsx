@@ -44,8 +44,8 @@ export function CopySymbolButton({
       aria-label={`Copy ${text}`}
       className={`inline-flex items-center gap-1 px-2 py-1 min-h-[26px] rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
         copied
-          ? 'border-green-300 text-green-700 bg-green-50'
-          : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:border-slate-300 hover:bg-slate-50'
+          ? 'border-green-300 dark:border-emerald-700 text-green-700 dark:text-emerald-300 bg-green-50 dark:bg-emerald-950/60'
+          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700'
       }`}
     >
       {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}

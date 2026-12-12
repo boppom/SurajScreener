@@ -31,7 +31,7 @@ export function IntradayVwapChart({
 
   if (!bars || bars.length < 2) {
     return (
-      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-6 text-sm text-slate-600">
+      <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-6 text-sm text-slate-600 dark:text-slate-400">
         1-Hour session candles unavailable for {title}.
       </div>
     );
@@ -90,23 +90,23 @@ export function IntradayVwapChart({
   const bar1015Ok = meets45(bar1015.vwapAngleDeg ?? 0);
 
   return (
-    <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200">
+    <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-slate-900 break-words">{title}</h3>
-          <p className="text-xs text-slate-600 mt-0.5">{subtitle}</p>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">{title}</h3>
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{subtitle}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums">
-          <span className="text-slate-900">
+          <span className="text-slate-900 dark:text-slate-100">
             C: <span className="font-semibold">₹{activeBar.close.toFixed(2)}</span>
           </span>
-          <span className="text-blue-700 font-semibold">
+          <span className="text-blue-700 dark:text-blue-400 font-semibold">
             VWAP: ₹{activeBar.vwap.toFixed(2)}
           </span>
           <span
             className={`font-semibold ${
-              activeAngleOk ? 'text-green-700' : 'text-amber-700'
+              activeAngleOk ? 'text-green-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
             }`}
           >
             {activeBar.hhmm} Angle: {activeAngle >= 0 ? '+' : ''}
@@ -115,7 +115,7 @@ export function IntradayVwapChart({
           {activeBar.hhmm !== bar1015.hhmm && (
             <span
               className={`font-semibold ${
-                bar1015Ok ? 'text-green-700' : 'text-slate-600'
+                bar1015Ok ? 'text-green-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
               }`}
             >
               10:15: {bar1015.vwapAngleDeg >= 0 ? '+' : ''}
@@ -126,7 +126,7 @@ export function IntradayVwapChart({
       </div>
 
       <div className="px-3 sm:px-5 pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11px] font-mono tabular-nums text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
           <span>
             {hoverIdx !== null ? `Candle ${activeBar.hhmm}` : `Latest ${activeBar.hhmm}`}
             {' · '}O ₹{activeBar.open.toFixed(2)}
@@ -134,7 +134,7 @@ export function IntradayVwapChart({
             {' · '}L ₹{activeBar.low.toFixed(2)}
             {' · '}C ₹{activeBar.close.toFixed(2)}
           </span>
-          <span className="text-slate-400 font-sans">
+          <span className="text-slate-400 dark:text-slate-500 font-sans">
             Tap or hover candle · Bright green VWAP = {isBearishSpot && !optionMode ? '≤ -45°' : '≥ +45°'} angle
           </span>
         </div>
@@ -151,12 +151,12 @@ export function IntradayVwapChart({
               const y = yForPrice(tick);
               return (
                 <g key={idx}>
-                  <line x1={padLeft} x2={width - padRight} y1={y} y2={y} stroke="#F1F5F9" />
+                  <line x1={padLeft} x2={width - padRight} y1={y} y2={y} className="stroke-slate-100 dark:stroke-slate-800" />
                   <text
                     x={padLeft - 8}
                     y={y + 3}
                     textAnchor="end"
-                    className="fill-slate-500 text-[10px] font-mono tabular-nums"
+                    className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono tabular-nums"
                   >
                     {tick.toFixed(2)}
                   </text>
@@ -171,14 +171,13 @@ export function IntradayVwapChart({
                   y={padTop}
                   width={candleW * 1.7}
                   height={plotH}
-                  fill="#DBEAFE"
-                  opacity="0.45"
+                  className="fill-blue-100/50 dark:fill-blue-900/30"
                 />
                 <text
                   x={xForIndex(idx1015)}
                   y={padTop - 10}
                   textAnchor="middle"
-                  className="fill-blue-700 text-[10px] font-mono font-semibold"
+                  className="fill-blue-700 dark:fill-blue-400 text-[10px] font-mono font-semibold"
                 >
                   10:15 1H
                 </text>
@@ -234,8 +233,7 @@ export function IntradayVwapChart({
                     y={padTop}
                     width={colW}
                     height={plotH}
-                    fill={hoverIdx === i ? '#0F172A' : 'transparent'}
-                    opacity={hoverIdx === i ? 0.05 : 1}
+                    className={hoverIdx === i ? 'fill-slate-900/5 dark:fill-white/5' : 'fill-transparent'}
                   />
                   <line x1={cx} x2={cx} y1={yHigh} y2={yLow} stroke={color} strokeWidth="1.7" />
                   <rect
@@ -252,7 +250,7 @@ export function IntradayVwapChart({
                     y={height - 10}
                     textAnchor="middle"
                     className={`text-[10px] font-mono ${
-                      b.hhmm === '10:15' ? 'fill-blue-700 font-semibold' : 'fill-slate-500'
+                      b.hhmm === '10:15' ? 'fill-blue-700 dark:fill-blue-400 font-semibold' : 'fill-slate-500 dark:fill-slate-400'
                     }`}
                   >
                     {b.hhmm}
@@ -273,7 +271,7 @@ export function IntradayVwapChart({
                   y1={yForPrice(prev.vwap)}
                   x2={xForIndex(i)}
                   y2={yForPrice(b.vwap)}
-                  stroke={slope45 ? '#16A34A' : '#2563EB'}
+                  stroke={slope45 ? '#22C55E' : '#3B82F6'}
                   strokeWidth={slope45 ? '3.2' : '2.3'}
                   strokeLinecap="round"
                 />
@@ -287,12 +285,12 @@ export function IntradayVwapChart({
               const cy = yForPrice(b.vwap);
               return (
                 <g key={`vwap-node-${b.ts}`}>
-                  <circle cx={cx} cy={cy} r="4" fill="#16A34A" stroke="#FFFFFF" strokeWidth="1.5" />
+                  <circle cx={cx} cy={cy} r="4" fill="#22C55E" className="stroke-white dark:stroke-slate-900" strokeWidth="1.5" />
                   <text
                     x={cx}
                     y={Math.max(padTop + 10, cy - 8)}
                     textAnchor="middle"
-                    className="fill-green-700 text-[9px] font-mono font-bold"
+                    className="fill-green-700 dark:fill-emerald-400 text-[9px] font-mono font-bold"
                   >
                     {b.vwapAngleDeg >= 0 ? '+' : ''}
                     {b.vwapAngleDeg.toFixed(0)}°

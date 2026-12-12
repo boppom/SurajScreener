@@ -144,14 +144,14 @@ export function BacktestView({
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
-        <aside className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">1-Year 1H Backtest</h2>
+        <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">1-Year 1H Backtest</h2>
           </div>
           <div className="p-5 space-y-5">
           <div>
-            <div className="text-xs font-medium text-slate-700 mb-1.5">Scanner Strategy</div>
-            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Scanner Strategy</div>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
               <button
                 type="button"
                 onClick={() => {
@@ -160,8 +160,8 @@ export function BacktestView({
                 }}
                 className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
                   strategy === 'fno_scanner'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 F&amp;O 1H Scanner
@@ -175,8 +175,8 @@ export function BacktestView({
                 }}
                 className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
                   strategy === 'bearish_futures'
-                    ? 'bg-white text-red-700 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 Bearish Futures
@@ -184,7 +184,7 @@ export function BacktestView({
             </div>
           </div>
 
-          <p className="text-xs text-slate-600 leading-relaxed">
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             {strategy === 'bearish_futures'
               ? 'Tests Daily/Weekly EMA(4) < EMA(7), prior Day Low & Close breakdown, and post-10:15 Spot 1st 1H Low cross against Fib Support targets & 09:15 High / VWAP SL.'
               : 'Finds the first 09:15–14:15 1H signal passing all 14 Daily + 1H rules, enters on post-signal VWAP pullback with 45° slope, and exits on Fib Pivot targets or side-safe VWAP/Support SL.'}
@@ -192,13 +192,13 @@ export function BacktestView({
 
           {strategy === 'fno_scanner' && (
             <div>
-              <div className="text-xs font-medium text-slate-700 mb-1.5">Strategy Direction</div>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
+              <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Strategy Direction</div>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
                 <button
                   type="button"
                   onClick={() => setMode('bullish')}
                   className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
-                    mode === 'bullish' ? 'bg-white text-green-700 shadow-xs' : 'text-slate-600'
+                    mode === 'bullish' ? 'bg-white dark:bg-slate-900 text-green-700 dark:text-emerald-400 shadow-xs' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   Bullish
@@ -207,7 +207,7 @@ export function BacktestView({
                   type="button"
                   onClick={() => setMode('bearish')}
                   className={`py-2 min-h-[38px] text-xs font-medium rounded transition-colors cursor-pointer ${
-                    mode === 'bearish' ? 'bg-white text-red-700 shadow-xs' : 'text-slate-600'
+                    mode === 'bearish' ? 'bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 shadow-xs' : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
                   Bearish
@@ -219,7 +219,7 @@ export function BacktestView({
           <div>
             <label
               htmlFor="bt-universe"
-              className="block text-xs font-medium text-slate-700 mb-1.5"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
             >
               Futures Basket
             </label>
@@ -227,7 +227,7 @@ export function BacktestView({
               id="bt-universe"
               value={universe}
               onChange={(e) => setUniverse(e.target.value as UniverseId)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="nifty50_fno">Nifty 50 &amp; Index Futures (Fastest)</option>
               <option value="bank_fin_fno">Banking &amp; Fin F&amp;O</option>
@@ -240,7 +240,7 @@ export function BacktestView({
             <div>
               <label
                 htmlFor="bt-custom"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 NSE Symbols
               </label>
@@ -249,7 +249,7 @@ export function BacktestView({
                 rows={3}
                 value={customInput}
                 onChange={(e) => setCustomInput(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               />
             </div>
           )}
@@ -258,11 +258,11 @@ export function BacktestView({
             <div className="flex items-center justify-between mb-1.5">
               <label
                 htmlFor="bt-lots"
-                className="text-xs font-medium text-slate-700"
+                className="text-xs font-medium text-slate-700 dark:text-slate-300"
               >
                 Position Size (NSE Lots)
               </label>
-              <span className="text-[11px] font-mono text-slate-500">
+              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 1 Lot = NSE F&amp;O Qty
               </span>
             </div>
@@ -274,17 +274,17 @@ export function BacktestView({
               step={1}
               value={lotsPerTrade}
               onChange={(e) => setLotsPerTrade(Math.max(1, Math.min(100, Math.round(Number(e.target.value) || 1))))}
-              className="w-full px-3 py-1.5 text-sm font-mono border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3 py-1.5 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
           </div>
 
           {strategy === 'bearish_futures' ? (
-            <div className="border-t border-slate-200 pt-4 space-y-3">
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label
                     htmlFor="bt-min-close"
-                    className="block text-xs font-medium text-slate-700 mb-1"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Min Close (₹)
                   </label>
@@ -295,13 +295,13 @@ export function BacktestView({
                     step={10}
                     value={minClose}
                     onChange={(e) => setMinClose(Math.max(1, Number(e.target.value) || 100))}
-                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
                 </div>
                 <div>
                   <label
                     htmlFor="bt-min-vol"
-                    className="block text-xs font-medium text-slate-700 mb-1"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
                   >
                     Min Daily Vol
                   </label>
@@ -312,27 +312,27 @@ export function BacktestView({
                     step={50000}
                     value={minVolume}
                     onChange={(e) => setMinVolume(Math.max(0, Number(e.target.value) || 500000))}
-                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   />
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireVwapSl}
                   onChange={(e) => setRequireVwapSl(e.target.checked)}
-                  className="rounded border-slate-300 text-red-600 focus:ring-red-600"
+                  className="rounded border-slate-300 dark:border-slate-600 text-red-600 focus:ring-red-600"
                 />
                 Exit if 1H Close &gt; Spot VWAP (plus 09:15 High SL)
               </label>
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireMove150}
                   onChange={(e) => setRequireMove150(e.target.checked)}
-                  className="rounded border-slate-300 text-red-600 focus:ring-red-600"
+                  className="rounded border-slate-300 dark:border-slate-600 text-red-600 focus:ring-red-600"
                 />
                 Require Stock Move &le; -1.50% (Entry Filter)
               </label>
@@ -348,33 +348,33 @@ export function BacktestView({
               </button>
             </div>
           ) : (
-            <div className="border-t border-slate-200 pt-4 space-y-2.5">
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireVwapAngle}
                   onChange={(e) => setRequireVwapAngle(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600"
                 />
                 Require 45° VWAP Angle ({mode === 'bullish' ? '>= +45°' : '<= -45°'})
               </label>
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireVwapTouch}
                   onChange={(e) => setRequireVwapTouch(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600"
                 />
                 Require 1H Candle VWAP Touch
               </label>
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireMove150}
                   onChange={(e) => setRequireMove150(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600"
                 />
                 Require Stock Move {mode === 'bullish' ? '≥ +1.50%' : '≤ -1.50%'}
               </label>
@@ -395,15 +395,15 @@ export function BacktestView({
 
         <section className="space-y-5 min-w-0">
           {error && (
-            <div className="border border-red-200 bg-red-50 text-red-800 rounded-lg px-4 py-3 text-sm shadow-sm">
+            <div className="border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 rounded-lg px-4 py-3 text-sm shadow-sm">
               {error}
             </div>
           )}
 
           {!data && !loading && (
-            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-              <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-base font-bold text-slate-900 tracking-tight">
+            <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+              <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
                   {strategy === 'bearish_futures'
                     ? 'Bearish Futures 1-Year Strategy Backtester'
                     : 'F&O 1H Scanner 1-Year Strategy Backtester'}
@@ -422,12 +422,12 @@ export function BacktestView({
                 </button>
               </div>
               <div className="p-6 space-y-3">
-              <p className="text-sm text-slate-600 max-w-2xl leading-relaxed">
+              <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
                 {strategy === 'bearish_futures'
                   ? 'Simulates the Bearish Futures strategy over the last 1 year (365 calendar days) of 1-hour NSE bars: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, and intraday entry when Spot crosses below the 1st 1-hour (09:15) low from 10:15 onward.'
                   : 'Simulates the last 1 year (365 calendar days) of 1-hour NSE bars across your selected basket. On each session, it detects the first 09:15–14:15 candle passing all 14 screener conditions, waits for the subsequent 1H VWAP pullback with 45° slope, and logs Fib Pivot target or side-safe VWAP/Support SL exits.'}
               </p>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 Note: Results measure underlying Spot equity return percentages across ~250 NSE trading sessions. Historical NSE Option strike tick premiums require a broker historical options feed.
               </p>
               </div>
@@ -435,7 +435,7 @@ export function BacktestView({
           )}
 
           {loading && (
-            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-8 text-sm text-slate-600">
+            <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-8 text-sm text-slate-600 dark:text-slate-400">
               {strategy === 'bearish_futures'
                 ? 'Evaluating 1 year (365 days) of Weekly/Daily EMA(4)<EMA(7), prior Day Low breaks, and post-09:15 1H Low crosses...'
                 : 'Evaluating 1 year (365 days) of 1-hour bars, 14 rules, VWAP slope angles, and Fibonacci Pivot exits...'}
@@ -455,105 +455,105 @@ export function BacktestView({
                 const monthlyRows = data.monthlyBreakdown ?? [];
                 return (
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
                       <div className="p-4">
-                        <div className="text-xs font-medium text-slate-500">
+                        <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Net Profit &amp; Loss ({lotsPerTrade} Lot{lotsPerTrade > 1 ? 's' : ''})
                         </div>
                         <div
                           className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
-                            netVal >= 0 ? 'text-green-700' : 'text-red-700'
+                            netVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                           }`}
                         >
                           {formatInrSigned(netVal)}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                           {data.totalReturnPct >= 0 ? '+' : ''}
                           {data.totalReturnPct.toFixed(2)}% Spot Return · {data.universeLabel}
                         </div>
                       </div>
 
                       <div className="p-4">
-                        <div className="text-xs font-medium text-slate-500">
+                        <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Total Profit ({data.wins} Wins)
                         </div>
-                        <div className="text-2xl font-bold font-mono tabular-nums text-green-700 mt-1">
+                        <div className="text-2xl font-bold font-mono tabular-nums text-green-700 dark:text-emerald-400 mt-1">
                           +{formatInrAbs(profitVal)}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                           Avg Win: +{formatInrAbs(avgWinVal)} (+{data.avgWinPct.toFixed(2)}%)
                         </div>
                       </div>
 
                       <div className="p-4">
-                        <div className="text-xs font-medium text-slate-500">
+                        <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Total Loss ({data.losses} Losses)
                         </div>
-                        <div className="text-2xl font-bold font-mono tabular-nums text-red-700 mt-1">
+                        <div className="text-2xl font-bold font-mono tabular-nums text-red-700 dark:text-red-400 mt-1">
                           -{formatInrAbs(lossVal)}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                           Avg Loss: -{formatInrAbs(avgLossVal)} ({data.avgLossPct.toFixed(2)}%)
                         </div>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-slate-800">
                       <div className="p-4">
-                        <div className="text-xs text-slate-500">Total Trades (1Y)</div>
-                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">Total Trades (1Y)</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
                           {data.totalTrades}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           {data.wins} Wins · {data.losses} Losses
                         </div>
                       </div>
 
                       <div className="p-4">
-                        <div className="text-xs text-slate-500">Win Rate</div>
-                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">Win Rate</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
                           {data.winRatePct.toFixed(1)}%
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           1-Hour NSE Futures Basis
                         </div>
                       </div>
 
                       <div className="p-4">
-                        <div className="text-xs text-slate-500">Profit Factor</div>
-                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 mt-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">Profit Factor</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100 mt-1">
                           {data.profitFactor.toFixed(2)}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                           Gross Win / Gross Loss
                         </div>
                       </div>
 
                       <div className="p-4">
-                        <div className="text-xs text-slate-500">Max Drawdown</div>
-                        <div className="text-xl font-semibold font-mono tabular-nums text-red-700 mt-1">
+                        <div className="text-xs text-slate-500 dark:text-slate-400">Max Drawdown</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums text-red-700 dark:text-red-400 mt-1">
                           -{formatInrAbs(maxDdVal)}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                           -{data.maxDrawdownPct.toFixed(2)}% peak-to-trough
                         </div>
                       </div>
                     </div>
 
                     {yearlyRows.length > 0 && (
-                      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
-                          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
                             Yearly Profit &amp; Loss ({lotsPerTrade} Lot{lotsPerTrade > 1 ? 's' : ''})
                           </h3>
-                          <span className="text-[11px] font-mono text-slate-500">
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                             1-Year Total: {formatInrSigned(netVal)}
                           </span>
                         </div>
                         <div className="overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
-                              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
+                              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                 <th className="py-2 px-3">Year</th>
                                 <th className="py-2 px-3 text-right">Trades</th>
                                 <th className="py-2 px-3 text-right">Wins / Losses</th>
@@ -564,42 +564,42 @@ export function BacktestView({
                                 <th className="py-2 px-3 text-right">Net P&amp;L (₹)</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 text-xs">
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                               {yearlyRows.map((yr) => {
                                 const yProfit = yr.profitValue * lotsPerTrade;
                                 const yLoss = yr.lossValue * lotsPerTrade;
                                 const yNet = yr.netPnlValue * lotsPerTrade;
                                 return (
-                                  <tr key={yr.year ?? yr.label} className="hover:bg-slate-50">
-                                    <td className="py-2 px-3 font-semibold font-mono text-slate-900">
+                                  <tr key={yr.year ?? yr.label} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                                    <td className="py-2 px-3 font-semibold font-mono text-slate-900 dark:text-slate-100">
                                       {yr.label}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                       {yr.trades}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                                       {yr.wins}W / {yr.losses}L
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                       {yr.winRatePct.toFixed(1)}%
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-mono tabular-nums ${
-                                        yr.returnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                        yr.returnPct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                       }`}
                                     >
                                       {yr.returnPct >= 0 ? '+' : ''}
                                       {yr.returnPct.toFixed(2)}%
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700 dark:text-emerald-400">
                                       +{formatInrAbs(yProfit)}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
                                       -{formatInrAbs(yLoss)}
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
-                                        yNet >= 0 ? 'text-green-700' : 'text-red-700'
+                                        yNet >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                       }`}
                                     >
                                       {formatInrSigned(yNet)}
@@ -607,34 +607,34 @@ export function BacktestView({
                                   </tr>
                                 );
                               })}
-                              <tr className="bg-slate-50/90 border-t border-slate-200 font-semibold">
-                                <td className="py-2 px-3 text-slate-900">1-Year Total</td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                              <tr className="bg-slate-50/90 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-700 font-semibold">
+                                <td className="py-2 px-3 text-slate-900 dark:text-slate-100">1-Year Total</td>
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                                   {data.totalTrades}
                                 </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                   {data.wins}W / {data.losses}L
                                 </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900">
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                                   {data.winRatePct.toFixed(1)}%
                                 </td>
                                 <td
                                   className={`py-2 px-3 text-right font-mono tabular-nums ${
-                                    data.totalReturnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                    data.totalReturnPct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                   }`}
                                 >
                                   {data.totalReturnPct >= 0 ? '+' : ''}
                                   {data.totalReturnPct.toFixed(2)}%
                                 </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700">
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700 dark:text-emerald-400">
                                   +{formatInrAbs(profitVal)}
                                 </td>
-                                <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                                <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
                                   -{formatInrAbs(lossVal)}
                                 </td>
                                 <td
                                   className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
-                                    netVal >= 0 ? 'text-green-700' : 'text-red-700'
+                                    netVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                   }`}
                                 >
                                   {formatInrSigned(netVal)}
@@ -647,12 +647,12 @@ export function BacktestView({
                     )}
 
                     {monthlyRows.length > 0 && (
-                      <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-                        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
-                          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+                      <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-3">
+                          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
                             Monthly-wise Profit &amp; Loss Breakdown ({monthlyRows.length} Months)
                           </h3>
-                          <span className="text-[11px] font-mono text-slate-500">
+                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                             {monthlyRows.filter((m) => m.netPnlValue > 0).length} Green ·{' '}
                             {monthlyRows.filter((m) => m.netPnlValue < 0).length} Red Months
                           </span>
@@ -660,7 +660,7 @@ export function BacktestView({
                         <div className="overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
-                              <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-medium text-slate-500">
+                              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                 <th className="py-2 px-3">Month</th>
                                 <th className="py-2 px-3 text-right">Trades</th>
                                 <th className="py-2 px-3 text-right">W / L</th>
@@ -671,42 +671,42 @@ export function BacktestView({
                                 <th className="py-2 px-3 text-right">Net P&amp;L (₹)</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100 text-xs">
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                               {monthlyRows.map((m) => {
                                 const mProfit = m.profitValue * lotsPerTrade;
                                 const mLoss = m.lossValue * lotsPerTrade;
                                 const mNet = m.netPnlValue * lotsPerTrade;
                                 return (
-                                  <tr key={m.month ?? m.label} className="hover:bg-slate-50">
-                                    <td className="py-2 px-3 font-medium text-slate-900">
+                                  <tr key={m.month ?? m.label} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                                    <td className="py-2 px-3 font-medium text-slate-900 dark:text-slate-100">
                                       {m.label}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                       {m.trades}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                                       {m.wins} / {m.losses}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                       {m.winRatePct.toFixed(1)}%
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-mono tabular-nums ${
-                                        m.returnPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                        m.returnPct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                       }`}
                                     >
                                       {m.returnPct >= 0 ? '+' : ''}
                                       {m.returnPct.toFixed(2)}%
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700 dark:text-emerald-400">
                                       +{formatInrAbs(mProfit)}
                                     </td>
-                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700">
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
                                       -{formatInrAbs(mLoss)}
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-mono tabular-nums font-semibold ${
-                                        mNet >= 0 ? 'text-green-700' : 'text-red-700'
+                                        mNet >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                       }`}
                                     >
                                       {formatInrSigned(mNet)}
@@ -723,16 +723,16 @@ export function BacktestView({
                 );
               })()}
 
-              <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4">
-                  <div className="text-xs text-slate-600">
+              <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-4">
+                  <div className="text-xs text-slate-600 dark:text-slate-400">
                     {data.windowNote} · Completed in {(data.durationMs / 1000).toFixed(2)}s
                   </div>
                   <button
                     type="button"
                     onClick={exportCsv}
                     disabled={data.trades.length === 0}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 text-slate-700 rounded-md hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export CSV
@@ -740,14 +740,14 @@ export function BacktestView({
                 </div>
 
                 {data.trades.length === 0 ? (
-                  <div className="p-8 text-center text-sm text-slate-500">
+                  <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
                     No trades matched all conditions over the last 1 year. Try disabling VWAP touch or switching baskets.
                   </div>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           <th className="py-2.5 px-3">Date</th>
                           <th className="py-2.5 px-3">Stock</th>
                           <th className="py-2.5 px-3">Entry Time</th>
@@ -762,58 +762,58 @@ export function BacktestView({
                           <th className="py-2.5 px-3 text-right">Spot %</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 text-xs">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                         {data.trades.map((t, idx) => {
                           const tradeVal = (t.pnlValue ?? 0) * lotsPerTrade;
                           const qtyTotal = (t.lotSize ?? 0) * lotsPerTrade;
                           return (
-                            <tr key={`${t.date}-${t.symbol}-${idx}`} className="hover:bg-slate-50">
-                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                            <tr key={`${t.date}-${t.symbol}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                 {t.date}
                               </td>
-                              <td className="py-2.5 px-3 font-semibold text-slate-900">
+                              <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100">
                                 <div>{t.symbol}</div>
                                 {qtyTotal > 0 && (
-                                  <div className="text-[10px] font-mono font-normal text-slate-400">
+                                  <div className="text-[10px] font-mono font-normal text-slate-400 dark:text-slate-500">
                                     Qty {qtyTotal}
                                   </div>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
+                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                 {t.entryTime}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
                                 {t.entryPrice.toFixed(2)}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-700">
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums text-blue-700 dark:text-blue-400">
                                 {t.vwapAtEntry.toFixed(2)}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-800">
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
                                 {t.vwapAngleDeg >= 0 ? '+' : ''}
                                 {t.vwapAngleDeg.toFixed(1)}°
                               </td>
-                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600">
+                              <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                                 <div>{t.pivotRef}</div>
-                                <div className="text-[11px] text-slate-400">
+                                <div className="text-[11px] text-slate-400 dark:text-slate-500">
                                   Tgt ₹{t.targetPrice.toFixed(1)}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3 text-slate-700">
+                              <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
                                 <div>{t.exitReason}</div>
-                                <div className="text-[11px] font-mono text-slate-400">
+                                <div className="text-[11px] font-mono text-slate-400 dark:text-slate-500">
                                   {t.exitTime} @ ₹{t.exitPrice.toFixed(2)}
                                 </div>
                               </td>
                               <td
                                 className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                                  tradeVal >= 0 ? 'text-green-700' : 'text-red-700'
+                                  tradeVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                 }`}
                               >
                                 {formatInrSigned(tradeVal)}
                               </td>
                               <td
                                 className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                                  t.pnlPct >= 0 ? 'text-green-700' : 'text-red-700'
+                                  t.pnlPct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                 }`}
                               >
                                 {t.pnlPct >= 0 ? '+' : ''}

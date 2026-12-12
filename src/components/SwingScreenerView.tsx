@@ -27,7 +27,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
   const bars: SwingKcBar[] = stock.hourly.bars ?? [];
   if (bars.length < 5) {
     return (
-      <div className="p-8 text-center text-xs text-slate-500">
+      <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
         Insufficient 1-hour bars to plot Keltner Channel (50, 5).
       </div>
     );
@@ -102,33 +102,33 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
         <div className="flex flex-wrap items-center gap-4">
-          <span className="font-semibold text-slate-900">
+          <span className="font-semibold text-slate-900 dark:text-slate-100">
             {stock.displaySymbol} · 1-Hour Candles &amp; Keltner Channel (50, 5)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-0.5 bg-blue-600 inline-block" />
             KC Upper (₹{stock.hourly.kcUpper.toFixed(2)})
           </span>
-          <span className="inline-flex items-center gap-1.5 text-red-700 font-medium">
+          <span className="inline-flex items-center gap-1.5 text-red-700 dark:text-red-400 font-medium">
             <span className="w-3 h-0.5 bg-red-600 inline-block" />
             SL · KC Middle (₹{stock.hourly.kcMiddle.toFixed(2)})
           </span>
           {plan?.entryPrice && (
-            <span className="inline-flex items-center gap-1.5 text-green-700 font-medium">
-              <span className="w-3 h-0.5 bg-green-700 inline-block" />
+            <span className="inline-flex items-center gap-1.5 text-green-700 dark:text-emerald-400 font-medium">
+              <span className="w-3 h-0.5 bg-green-700 dark:bg-emerald-500 inline-block" />
               Next-Candle Entry (₹{plan.entryPrice.toFixed(2)})
             </span>
           )}
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-slate-400 inline-block" />
+            <span className="w-3 h-0.5 bg-slate-400 dark:bg-slate-500 inline-block" />
             KC Lower (₹{stock.hourly.kcLower.toFixed(2)})
           </span>
         </div>
         <span
           className={`font-mono tabular-nums font-semibold ${
-            stock.hourly.noTouchAboveKc ? 'text-green-700' : 'text-red-700'
+            stock.hourly.noTouchAboveKc ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
           }`}
         >
           {stock.hourly.noTouchAboveKc
@@ -153,14 +153,14 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="#E2E8F0"
+                  className="stroke-slate-200 dark:stroke-slate-800"
                   strokeDasharray="3 3"
                 />
                 <text
                   x={padLeft - 6}
                   y={y + 3}
                   textAnchor="end"
-                  className="fill-slate-500 text-[10px] font-mono"
+                  className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
                 >
                   {val.toFixed(1)}
                 </text>
@@ -168,7 +168,9 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
             );
           })}
 
-          {bandFillPoints && <polygon points={bandFillPoints} fill="#DBEAFE" fillOpacity={0.35} />}
+          {bandFillPoints && (
+            <polygon points={bandFillPoints} className="fill-blue-100/40 dark:fill-blue-900/25" />
+          )}
           {upperPath && <path d={upperPath} fill="none" stroke="#2563EB" strokeWidth={1.75} />}
           {midPath && (
             <path d={midPath} fill="none" stroke="#DC2626" strokeWidth={1.5} strokeDasharray="5 3" />
@@ -181,7 +183,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                 y1={yOf(plan.entryPrice)}
                 x2={width - padRight}
                 y2={yOf(plan.entryPrice)}
-                stroke="#15803D"
+                stroke="#16A34A"
                 strokeWidth={1.5}
                 strokeDasharray="4 3"
               />
@@ -189,7 +191,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                 x={width - padRight - 4}
                 y={yOf(plan.entryPrice) - 5}
                 textAnchor="end"
-                className="fill-green-800 text-[10px] font-mono font-semibold"
+                className="fill-green-800 dark:fill-emerald-400 text-[10px] font-mono font-semibold"
               >
                 ENTRY ₹{plan.entryPrice.toFixed(2)}
               </text>
@@ -199,7 +201,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
           {bars.map((b, idx) => {
             const cx = xOf(idx);
             const isUp = b.close >= b.open;
-            const color = isUp ? '#15803D' : '#B91C1C';
+            const color = isUp ? '#16A34A' : '#DC2626';
             const bodyTop = yOf(Math.max(b.open, b.close));
             const bodyBot = yOf(Math.min(b.open, b.close));
             const bodyH = Math.max(1.5, bodyBot - bodyTop);
@@ -215,8 +217,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                     y={padTop}
                     width={stepX * 0.84}
                     height={plotH}
-                    fill="#DCFCE7"
-                    fillOpacity={0.45}
+                    className="fill-green-100/50 dark:fill-emerald-900/25"
                   />
                 )}
                 <line
@@ -240,7 +241,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                     x={cx}
                     y={Math.max(padTop + 10, yOf(b.high) - 5)}
                     textAnchor="middle"
-                    className="fill-blue-700 text-[9px] font-mono font-bold"
+                    className="fill-blue-700 dark:fill-blue-400 text-[9px] font-mono font-bold"
                   >
                     SIG
                   </text>
@@ -250,8 +251,8 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                     cx={cx}
                     cy={yOf(b.open)}
                     r={4}
-                    fill="#15803D"
-                    stroke="#FFFFFF"
+                    fill="#16A34A"
+                    className="stroke-white dark:stroke-slate-900"
                     strokeWidth={1.5}
                   />
                 )}
@@ -268,7 +269,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
                 x={xOf(idx)}
                 y={height - 10}
                 textAnchor="middle"
-                className="fill-slate-500 text-[10px] font-mono"
+                className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono"
               >
                 {b.date.slice(5)} {b.hhmm}
               </text>
@@ -412,10 +413,10 @@ export function SwingScreenerView({
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[276px_1fr] gap-6 items-start">
-      <aside className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200">
-          <h2 className="text-sm font-semibold text-slate-900">Cash Swing Filters</h2>
-          <p className="text-[11px] text-slate-500 mt-0.5">
+      <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Cash Swing Filters</h2>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
             Pure Cash Stocks · Non-Derivatives Only
           </p>
         </div>
@@ -424,7 +425,7 @@ export function SwingScreenerView({
           <div>
             <label
               htmlFor="swing-universe"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
             >
               Cash Stock Universe
             </label>
@@ -438,14 +439,14 @@ export function SwingScreenerView({
                   void runSwingScan({ universe: nextU });
                 }
               }}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value="mc_nse_52w">Moneycontrol All-NSE 52W/ATH Cash</option>
               <option value="all_cash">All Curated Cash Stocks (200+)</option>
               <option value="focus_cash">Top 100 Cash Movers</option>
               <option value="custom">Custom Cash Watchlist</option>
             </select>
-            <p className="text-[11px] text-slate-500 mt-1">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
               Syncs Moneycontrol All-NSE 52-Week High (id=-2) and excludes all derivative stocks.
             </p>
           </div>
@@ -454,7 +455,7 @@ export function SwingScreenerView({
             <div>
               <label
                 htmlFor="swing-custom-symbols"
-                className="block text-xs font-medium text-slate-700 mb-1.5"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
               >
                 Cash Symbols (comma separated)
               </label>
@@ -463,14 +464,14 @@ export function SwingScreenerView({
                 rows={3}
                 value={customInput}
                 onChange={(e) => setCustomInput(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
           )}
 
           <div>
-            <div className="text-xs font-semibold text-slate-700 mb-1.5">High Reference</div>
-            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md border border-slate-200">
+            <div className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">High Reference</div>
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700">
               <button
                 type="button"
                 onClick={() => {
@@ -479,8 +480,8 @@ export function SwingScreenerView({
                 }}
                 className={`py-1.5 px-2 text-xs font-medium rounded transition-colors cursor-pointer ${
                   highScope === 'ath_or_52w'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 ATH / 52W
@@ -493,8 +494,8 @@ export function SwingScreenerView({
                 }}
                 className={`py-1.5 px-2 text-xs font-medium rounded transition-colors cursor-pointer ${
                   highScope === 'ath_only'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
                 Strict ATH
@@ -505,7 +506,7 @@ export function SwingScreenerView({
           <div>
             <label
               htmlFor="swing-vol-lookback"
-              className="block text-xs font-semibold text-slate-700 mb-1.5"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
             >
               Highest Volume Comparison
             </label>
@@ -517,20 +518,20 @@ export function SwingScreenerView({
                 setVolLookback(v);
                 void runSwingScan({ volLookback: v });
               }}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
             >
               <option value={10}>Highest vs Prior 10 Days / Weeks</option>
               <option value={20}>Highest vs Prior 20 Days / Weeks</option>
               <option value={30}>Highest vs Prior 30 Days / Weeks</option>
               <option value={50}>Highest vs Prior 50 Days / Weeks</option>
             </select>
-            <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
               Current candle volume must exceed every individual candle in the selected lookback window.
             </p>
           </div>
 
-          <div className="border-t border-slate-200 pt-4 space-y-2.5">
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2.5">
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeNear}
@@ -539,17 +540,17 @@ export function SwingScreenerView({
                   setIncludeNear(next);
                   void runSwingScan({ includeNear: next });
                 }}
-                className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600"
               />
               Show 2/3 &amp; Near-Breakout Watchlist
             </label>
 
-            <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={forceRefresh}
                 onChange={(e) => setForceRefresh(e.target.checked)}
-                className="rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600"
               />
               Bypass 5-minute cache
             </label>
@@ -558,7 +559,7 @@ export function SwingScreenerView({
               type="button"
               onClick={() => void runSwingScan()}
               disabled={loading}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium bg-slate-900 dark:bg-blue-600 text-white rounded-md hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               {loading ? 'Scanning Cash Stocks...' : 'Scan Cash Stocks'}
@@ -568,60 +569,60 @@ export function SwingScreenerView({
       </aside>
 
       <section className="space-y-5 min-w-0">
-        <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-sm font-bold text-slate-900">
+        <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               Non-Derivatives Cash Swing · ATH / 52W High + Keltner Channel (50, 5)
             </h1>
-            <span className="text-xs font-mono text-slate-500">
+            <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
               KC Middle: EMA(50) · Upper: EMA(50) + 5×ATR(50)
             </span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 text-xs">
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-200 dark:divide-slate-800 text-xs">
             <div className="p-4">
-              <div className="font-semibold text-slate-900">01. Weekly High + Highest Weekly Vol</div>
-              <p className="text-slate-600 mt-1 leading-relaxed">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">01. Weekly High + Highest Weekly Vol</div>
+              <p className="text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
                 Weekly candle at {highScope === 'ath_only' ? 'All-Time High' : 'ATH or 52-Week High'} with weekly volume higher than all prior {volLookback} weeks.
               </p>
             </div>
             <div className="p-4">
-              <div className="font-semibold text-slate-900">02. Daily Breakout + Highest Daily Vol</div>
-              <p className="text-slate-600 mt-1 leading-relaxed">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">02. Daily Breakout + Highest Daily Vol</div>
+              <p className="text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
                 Daily candle breaks out above prior {highScope === 'ath_only' ? 'All-Time High' : 'ATH / 52W High'} with daily volume exceeding all prior {volLookback} trading days.
               </p>
             </div>
             <div className="p-4">
-              <div className="font-semibold text-slate-900">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
                 03. 1H Out of KC (50, 5) + Next Candle Entry &amp; KC Mid SL
               </div>
-              <p className="text-slate-600 mt-1 leading-relaxed">
-                1H candle closes completely above KC Upper with volume beating prior {volLookback} 1H bars. Enter on the <span className="font-semibold text-slate-800">next 1H candle open</span>; Stop Loss whenever price touches <span className="font-semibold text-red-700">KC Middle line (EMA 50)</span>.
+              <p className="text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                1H candle closes completely above KC Upper with volume beating prior {volLookback} 1H bars. Enter on the <span className="font-semibold text-slate-800 dark:text-slate-200">next 1H candle open</span>; Stop Loss whenever price touches <span className="font-semibold text-red-700 dark:text-red-400">KC Middle line (EMA 50)</span>.
               </p>
             </div>
           </div>
         </div>
 
         {error && (
-          <div className="border border-red-200 bg-red-50 text-red-800 rounded-lg px-4 py-3 text-sm shadow-sm">
+          <div className="border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 rounded-lg px-4 py-3 text-sm shadow-sm">
             {error}
           </div>
         )}
 
         {data && data.excludedFnoCount > 0 && universe === 'custom' && (
-          <div className="border border-amber-200 bg-amber-50 text-amber-900 rounded-lg px-4 py-2.5 text-xs">
+          <div className="border border-amber-200 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 rounded-lg px-4 py-2.5 text-xs">
             Filtered out {data.excludedFnoCount} derivative-listed symbol
             {data.excludedFnoCount > 1 ? 's' : ''} from custom input so only pure Cash stocks are evaluated.
           </div>
         )}
 
         {!data && !loading && (
-          <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm p-6 space-y-4">
+          <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h3 className="text-base font-bold text-slate-900">
+                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                   Cash Swing Screener (Manual Run)
                 </h3>
-                <p className="text-xs text-slate-600 mt-1 max-w-2xl leading-relaxed">
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-2xl leading-relaxed">
                   Click Scan Cash Stocks to check Moneycontrol All-NSE 52W/ATH non-F&amp;O stocks and show only entries ready on the 1H Keltner Channel (50, 5) breakout with KC Middle SL.
                 </p>
               </div>
@@ -638,20 +639,20 @@ export function SwingScreenerView({
         )}
 
         {loading && !data && (
-          <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-              <div className="text-sm font-medium text-slate-900">
+          <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+            <div className="px-5 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between">
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                 Scanning Moneycontrol All-NSE 52W/ATH Cash stocks for 1H Keltner (50, 5) entries...
               </div>
-              <span className="text-xs font-mono text-slate-500">Weekly + Daily + 1H KC</span>
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400">Weekly + Daily + 1H KC</span>
             </div>
-            <div className="divide-y divide-slate-200/70">
+            <div className="divide-y divide-slate-200/70 dark:divide-slate-800">
               {Array.from({ length: 5 }).map((_, idx) => (
                 <div key={idx} className="px-5 py-3 flex items-center gap-4">
-                  <div className="h-4 w-24 bg-slate-200/70 rounded" />
-                  <div className="h-4 w-20 bg-slate-100 rounded" />
-                  <div className="h-4 flex-1 bg-slate-100 rounded" />
-                  <div className="h-4 w-20 bg-slate-200/70 rounded" />
+                  <div className="h-4 w-24 bg-slate-200/70 dark:bg-slate-700 rounded" />
+                  <div className="h-4 w-20 bg-slate-100 dark:bg-slate-800 rounded" />
+                  <div className="h-4 flex-1 bg-slate-100 dark:bg-slate-800 rounded" />
+                  <div className="h-4 w-20 bg-slate-200/70 dark:bg-slate-700 rounded" />
                 </div>
               ))}
             </div>
@@ -660,85 +661,85 @@ export function SwingScreenerView({
 
         {data && (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 bg-white rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+            <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
               <div className="p-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Ready to Enter (Cash Swing)
                 </div>
-                <div className="text-2xl font-semibold font-mono tabular-nums text-green-700 mt-1">
+                <div className="text-2xl font-semibold font-mono tabular-nums text-green-700 dark:text-emerald-400 mt-1">
                   {readyEntryCount}
                 </div>
-                <div className="text-xs text-slate-600 mt-0.5">
+                <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   {data.strictCount} strict 3/3 · {data.matchedCount} total matched
                 </div>
               </div>
 
               <div className="p-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Pure Cash Universe
                 </div>
-                <div className="text-lg font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
+                <div className="text-lg font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-1.5">
                   {data.universeCount} Cash Stocks
                 </div>
-                <div className="text-xs text-slate-600 mt-0.5">
+                <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                   {data.universeLabel}
                   {data.excludedFnoCount > 0 ? ` · ${data.excludedFnoCount} F&O excluded` : ''}
                 </div>
               </div>
 
               <div className="p-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   Last Session Bar
                 </div>
-                <div className="text-lg font-semibold text-slate-900 font-mono tabular-nums mt-1.5">
+                <div className="text-lg font-semibold text-slate-900 dark:text-slate-100 font-mono tabular-nums mt-1.5">
                   {data.lastTradingBarTime}
                 </div>
-                <div className="text-xs text-slate-600 mt-0.5 font-mono">
+                <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 font-mono">
                   Scanned in {(data.durationMs / 1000).toFixed(2)}s
                 </div>
               </div>
             </div>
 
-            <div className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden">
-              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
+              <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Filter cash symbol or sector"
-                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 w-52"
+                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 w-52"
                     />
                   </div>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-green-800 cursor-pointer min-h-[36px]">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-green-800 dark:text-emerald-400 cursor-pointer min-h-[36px]">
                     <input
                       type="checkbox"
                       checked={onlyReadyToEnter}
                       onChange={(e) => setOnlyReadyToEnter(e.target.checked)}
-                      className="rounded border-slate-300 text-green-600 focus:ring-green-600"
+                      className="rounded border-slate-300 dark:border-slate-600 text-green-600 focus:ring-green-600"
                     />
                     Ready to Enter Only ({readyEntryCount}/{data.matchedCount})
                   </label>
                 </div>
-                <span className="text-xs font-mono text-slate-500">
+                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
                   KC(50, 5) · Vol &gt; Prior {data.volLookback}-Bar High
                 </span>
               </div>
 
               {loading ? (
-                <div className="p-8 text-center text-xs text-slate-500">
+                <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                   Checking Weekly ATH/52W High, Daily Breakout, and 1H Keltner Channel (50, 5) across non-derivatives cash stocks...
                 </div>
               ) : filteredResults.length === 0 ? (
                 <div className="p-8 text-center space-y-3">
-                  <div className="text-sm font-medium text-slate-900">
+                  <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
                     {onlyReadyToEnter && data.matchedCount > 0
                       ? 'No cash stocks currently have an active KC(50,5) next-candle entry.'
                       : 'No cash stocks matched all 3 strict rules right now.'}
                   </div>
-                  <p className="text-xs text-slate-600 max-w-lg mx-auto">
+                  <p className="text-xs text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
                     {onlyReadyToEnter && data.matchedCount > 0
                       ? `${data.matchedCount} cash stock${data.matchedCount > 1 ? 's' : ''} matched scanner criteria (either watching signal or SL touched). Toggle below to view all.`
                       : `Requiring the current Weekly, Daily, and 1H candle volume to be the highest across all prior ${volLookback} candles while closing completely above KC (50, 5) at ATH / 52W High is strict.`}
@@ -748,7 +749,7 @@ export function SwingScreenerView({
                       <button
                         type="button"
                         onClick={() => setOnlyReadyToEnter(false)}
-                        className="px-4 py-2 min-h-[44px] text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 cursor-pointer"
+                        className="px-4 py-2 min-h-[44px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
                       >
                         Show All {data.matchedCount} Matched Stocks
                       </button>
@@ -760,7 +761,7 @@ export function SwingScreenerView({
                           setVolLookback(10);
                           void runSwingScan({ volLookback: 10 });
                         }}
-                        className="px-4 py-2 min-h-[44px] text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-md hover:bg-slate-50 cursor-pointer"
+                        className="px-4 py-2 min-h-[44px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 cursor-pointer"
                       >
                         Compare vs Prior 10 Bars
                       </button>
@@ -783,7 +784,7 @@ export function SwingScreenerView({
               ) : (
                 <>
                 {/* Mobile Cards for Ready Swing Entries */}
-                <div className="md:hidden divide-y divide-slate-200">
+                <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
                   {filteredResults.map((stock) => {
                     const isSelected = activeStock?.symbol === stock.symbol;
                     const plan = stock.swingPlan;
@@ -792,28 +793,28 @@ export function SwingScreenerView({
                         key={`m-${stock.symbol}`}
                         onClick={() => handleSelectRow(stock.symbol)}
                         className={`p-4 space-y-2.5 cursor-pointer ${
-                          isSelected ? 'bg-blue-50/50' : 'bg-white'
+                          isSelected ? 'bg-blue-50/50 dark:bg-blue-950/30' : 'bg-white dark:bg-slate-900'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-1.5">
-                              <span className="text-sm font-bold text-slate-900">
+                              <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                                 {stock.displaySymbol}
                               </span>
                               <CopySymbolButton text={stock.displaySymbol} stopPropagation />
                             </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                               {stock.sector} · {stock.highTag} · {stock.checksPassed}/3
                             </div>
                           </div>
                           <div className="text-right font-mono tabular-nums">
-                            <div className="text-sm font-semibold text-slate-900">
+                            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                               ₹{stock.lastPrice.toFixed(2)}
                             </div>
                             <div
                               className={`text-xs font-semibold ${
-                                stock.changePct >= 0 ? 'text-green-700' : 'text-red-700'
+                                stock.changePct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                               }`}
                             >
                               {stock.changePct >= 0 ? '+' : ''}
@@ -822,31 +823,31 @@ export function SwingScreenerView({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums bg-slate-50 p-2.5 rounded border border-slate-200">
+                        <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded border border-slate-200 dark:border-slate-700/80">
                           <div>
-                            <div className="text-[10px] font-sans text-slate-500">Next 1H Entry</div>
-                            <div className="font-semibold text-green-700">
+                            <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Next 1H Entry</div>
+                            <div className="font-semibold text-green-700 dark:text-emerald-400">
                               {plan?.entryPrice ? `₹${plan.entryPrice.toFixed(2)}` : 'Wait'}
                             </div>
-                            <div className="text-[10px] text-slate-500 truncate">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
                               {plan?.status === 'PENDING_NEXT_CANDLE' ? 'Next Open' : plan?.entryTime?.slice(5) ?? '—'}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] font-sans text-slate-500">SL (KC Mid)</div>
-                            <div className="font-semibold text-red-700">
+                            <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">SL (KC Mid)</div>
+                            <div className="font-semibold text-red-700 dark:text-red-400">
                               ₹{(plan?.stopLossPrice ?? stock.hourly.kcMiddle).toFixed(2)}
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
                               +{plan?.slBufferPct?.toFixed(1) ?? '0.0'}%
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] font-sans text-slate-500">1H Vol Ratio</div>
-                            <div className="font-semibold text-slate-900">
+                            <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">1H Vol Ratio</div>
+                            <div className="font-semibold text-slate-900 dark:text-slate-100">
                               {stock.hourly.volumeRatio.toFixed(1)}×
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
                               {plan?.pnlFromEntryPct !== null && plan?.pnlFromEntryPct !== undefined
                                 ? `${plan.pnlFromEntryPct >= 0 ? '+' : ''}${plan.pnlFromEntryPct.toFixed(1)}%`
                                 : 'Signal'}
@@ -862,7 +863,7 @@ export function SwingScreenerView({
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                         <th className="py-2.5 px-3">Cash Stock</th>
                         <th className="py-2.5 px-3 text-right">LTP (₹)</th>
                         <th className="py-2.5 px-3 text-right">1D %</th>
@@ -874,7 +875,7 @@ export function SwingScreenerView({
                         <th className="py-2.5 px-3 text-right">Score</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                       {filteredResults.map((stock) => {
                         const isSelected = activeStock?.symbol === stock.symbol;
                         const plan = stock.swingPlan;
@@ -883,27 +884,27 @@ export function SwingScreenerView({
                             key={stock.symbol}
                             onClick={() => handleSelectRow(stock.symbol)}
                             className={`cursor-pointer transition-colors ${
-                              isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                              isSelected ? 'bg-blue-50/70 dark:bg-blue-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                             }`}
                           >
                             <td className="py-2.5 px-3">
                               <div className="flex items-center gap-1">
-                                <span className="font-semibold text-slate-900">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
                                   {stock.displaySymbol}
                                 </span>
                                 <CopySymbolButton text={stock.displaySymbol} stopPropagation />
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 {stock.sector} · {stock.highTag}
                                 {stock.sourceTag ? ` · ${stock.sourceTag}` : ''}
                               </div>
                             </td>
-                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
                               ₹{stock.lastPrice.toFixed(2)}
                             </td>
                             <td
                               className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                                stock.changePct >= 0 ? 'text-green-700' : 'text-red-700'
+                                stock.changePct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                               }`}
                             >
                               {stock.changePct >= 0 ? '+' : ''}
@@ -912,88 +913,88 @@ export function SwingScreenerView({
                             <td className="py-2.5 px-3 font-mono tabular-nums">
                               <div
                                 className={`inline-flex items-center gap-1 font-semibold ${
-                                  stock.weekly.passed ? 'text-green-700' : 'text-slate-600'
+                                  stock.weekly.passed ? 'text-green-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
                                 }`}
                               >
                                 {stock.weekly.passed ? (
                                   <Check className="w-3.5 h-3.5" />
                                 ) : (
-                                  <X className="w-3.5 h-3.5 text-red-600" />
+                                  <X className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
                                 )}
                                 {formatVolume(stock.weekly.volume)}{' '}
                                 {stock.weekly.volumePassed ? '>' : '<'}{' '}
                                 {formatVolume(stock.weekly.priorHighestVolume)}
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 Beat {stock.weekly.beatBarsCount}/{stock.weekly.lookbackBars} wks · 52W ₹{stock.weekly.w52High.toFixed(0)}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 font-mono tabular-nums">
                               <div
                                 className={`inline-flex items-center gap-1 font-semibold ${
-                                  stock.daily.passed ? 'text-green-700' : 'text-slate-600'
+                                  stock.daily.passed ? 'text-green-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
                                 }`}
                               >
                                 {stock.daily.passed ? (
                                   <Check className="w-3.5 h-3.5" />
                                 ) : (
-                                  <X className="w-3.5 h-3.5 text-red-600" />
+                                  <X className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
                                 )}
                                 {formatVolume(stock.daily.volume)}{' '}
                                 {stock.daily.volumePassed ? '>' : '<'}{' '}
                                 {formatVolume(stock.daily.priorHighestVolume)}
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 Beat {stock.daily.beatBarsCount}/{stock.daily.lookbackBars} days · B/O ₹{stock.daily.breakoutLevel.toFixed(0)}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 font-mono tabular-nums">
                               <div
                                 className={`inline-flex items-center gap-1 font-semibold ${
-                                  stock.hourly.passed ? 'text-green-700' : 'text-slate-600'
+                                  stock.hourly.passed ? 'text-green-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
                                 }`}
                               >
                                 {stock.hourly.passed ? (
                                   <Check className="w-3.5 h-3.5" />
                                 ) : (
-                                  <X className="w-3.5 h-3.5 text-red-600" />
+                                  <X className="w-3.5 h-3.5 text-red-600 dark:text-red-400" />
                                 )}
                                 {stock.hourly.noTouchAboveKc ? 'No Touch' : 'Touching'} ·{' '}
                                 {formatVolume(stock.hourly.volume)}{' '}
                                 {stock.hourly.volumePassed ? '>' : '<'}{' '}
                                 {formatVolume(stock.hourly.priorHighestVolume)}
                               </div>
-                              <div className="text-[11px] text-slate-500">
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                 Beat {stock.hourly.beatBarsCount}/{stock.hourly.lookbackBars} hrs · {stock.hourly.time}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               {plan?.entryPrice ? (
                                 <>
-                                  <div className="font-semibold text-green-700">
+                                  <div className="font-semibold text-green-700 dark:text-emerald-400">
                                     ₹{plan.entryPrice.toFixed(2)}
                                   </div>
-                                  <div className="text-[11px] text-slate-500">
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                     {plan.status === 'PENDING_NEXT_CANDLE'
                                       ? 'Next 1H Open'
                                       : plan.entryTime?.slice(5) ?? 'Triggered'}
                                   </div>
                                 </>
                               ) : (
-                                <span className="text-slate-400">Wait Signal</span>
+                                <span className="text-slate-400 dark:text-slate-500">Wait Signal</span>
                               )}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                               <div
                                 className={`font-semibold ${
-                                  plan?.slTouched ? 'text-red-700' : 'text-slate-900'
+                                  plan?.slTouched ? 'text-red-700 dark:text-red-400' : 'text-slate-900 dark:text-slate-100'
                                 }`}
                               >
                                 ₹{(plan?.stopLossPrice ?? stock.hourly.kcMiddle).toFixed(2)}
                               </div>
                               <div
                                 className={`text-[11px] ${
-                                  plan?.slTouched ? 'text-red-700 font-semibold' : 'text-slate-500'
+                                  plan?.slTouched ? 'text-red-700 dark:text-red-400 font-semibold' : 'text-slate-500 dark:text-slate-400'
                                 }`}
                               >
                                 {plan?.slTouched
@@ -1004,7 +1005,7 @@ export function SwingScreenerView({
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
                               <span
                                 className={
-                                  stock.allPassed ? 'text-green-700' : 'text-slate-700'
+                                  stock.allPassed ? 'text-green-700 dark:text-emerald-400' : 'text-slate-700 dark:text-slate-300'
                                 }
                               >
                                 {stock.checksPassed}/3
@@ -1023,17 +1024,17 @@ export function SwingScreenerView({
             {activeStock && (
               <div
                 ref={detailCardRef}
-                className="border border-slate-300/90 bg-white rounded-lg shadow-sm overflow-hidden scroll-mt-4"
+                className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden scroll-mt-4"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-slate-50 border-b border-slate-200 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-xs">
                   <div className="p-4">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       1H Signal Candle (&gt; KC 50,5)
                     </div>
-                    <div className="font-mono tabular-nums font-semibold text-slate-900 mt-1">
+                    <div className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-1">
                       {activeStock.swingPlan?.signalTime ?? 'Pending 1H Signal'}
                     </div>
-                    <div className="text-[11px] text-slate-600 mt-0.5 font-mono">
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 font-mono">
                       {activeStock.swingPlan?.signalVolume
                         ? `Vol ${formatVolume(activeStock.swingPlan.signalVolume)} (Peak)`
                         : 'Requires no-touch 1H close + peak vol'}
@@ -1041,15 +1042,15 @@ export function SwingScreenerView({
                   </div>
 
                   <div className="p-4">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Next 1H Candle Entry
                     </div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-green-700 mt-0.5">
+                    <div className="text-lg font-mono tabular-nums font-semibold text-green-700 dark:text-emerald-400 mt-0.5">
                       {activeStock.swingPlan?.entryPrice
                         ? `₹${activeStock.swingPlan.entryPrice.toFixed(2)}`
                         : 'Waiting'}
                     </div>
-                    <div className="text-[11px] text-slate-600 font-mono">
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono">
                       {activeStock.swingPlan?.status === 'ACTIVE'
                         ? `Entered ${activeStock.swingPlan.entryTime}`
                         : activeStock.swingPlan?.status === 'PENDING_NEXT_CANDLE'
@@ -1059,15 +1060,15 @@ export function SwingScreenerView({
                   </div>
 
                   <div className="p-4">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Stop Loss (KC Middle Line)
                     </div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-red-700 mt-0.5">
+                    <div className="text-lg font-mono tabular-nums font-semibold text-red-700 dark:text-red-400 mt-0.5">
                       ₹{(activeStock.swingPlan?.stopLossPrice ?? activeStock.hourly.kcMiddle).toFixed(2)}
                     </div>
                     <div
                       className={`text-[11px] font-mono ${
-                        activeStock.swingPlan?.slTouched ? 'text-red-700 font-semibold' : 'text-slate-600'
+                        activeStock.swingPlan?.slTouched ? 'text-red-700 dark:text-red-400 font-semibold' : 'text-slate-600 dark:text-slate-400'
                       }`}
                     >
                       {activeStock.swingPlan?.slTouched
@@ -1077,16 +1078,16 @@ export function SwingScreenerView({
                   </div>
 
                   <div className="p-4">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Risk to KC Middle
                     </div>
-                    <div className="text-lg font-mono tabular-nums font-semibold text-slate-900 mt-0.5">
+                    <div className="text-lg font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                       {activeStock.swingPlan?.riskPerShare !== null &&
                       activeStock.swingPlan?.riskPerShare !== undefined
                         ? `₹${activeStock.swingPlan.riskPerShare.toFixed(2)} (${activeStock.swingPlan.riskPct?.toFixed(1)}%)`
                         : '—'}
                     </div>
-                    <div className="text-[11px] text-slate-600 font-mono">
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400 font-mono">
                       {activeStock.swingPlan?.pnlFromEntryPct !== null &&
                       activeStock.swingPlan?.pnlFromEntryPct !== undefined
                         ? `Live vs Entry: ${activeStock.swingPlan.pnlFromEntryPct >= 0 ? '+' : ''}${activeStock.swingPlan.pnlFromEntryPct.toFixed(2)}%`
