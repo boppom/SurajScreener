@@ -104,7 +104,12 @@ export function BacktestView({
       'VWAP',
       'VWAP Angle (deg)',
       'Nearest Pivot',
-      'Target Price',
+      'Stop Loss',
+      'Target Price (1:3)',
+      'T1 (1:1)',
+      'T2 (1:2)',
+      'T3 (1:3)',
+      '2.5R TSL',
       'Exit Time',
       'Exit Price',
       'Lot Size',
@@ -122,7 +127,12 @@ export function BacktestView({
       t.vwapAtEntry.toFixed(2),
       t.vwapAngleDeg.toFixed(1),
       t.pivotRef,
+      t.stopLossPrice !== undefined ? t.stopLossPrice.toFixed(2) : '',
       t.targetPrice.toFixed(2),
+      t.target1Price !== undefined ? t.target1Price.toFixed(2) : '',
+      t.target2Price !== undefined ? t.target2Price.toFixed(2) : '',
+      t.target3Price !== undefined ? t.target3Price.toFixed(2) : '',
+      t.tsl25Price !== undefined ? t.tsl25Price.toFixed(2) : '',
       t.exitTime,
       t.exitPrice.toFixed(2),
       String(t.lotSize ?? ''),
@@ -146,7 +156,9 @@ export function BacktestView({
       <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
         <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
           <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">1-Year 1H Backtest</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {strategy === 'bearish_futures' ? '1-Year 15m Backtest' : '1-Year 1H Backtest'}
+            </h2>
           </div>
           <div className="p-5 space-y-5">
           <div>
@@ -186,7 +198,7 @@ export function BacktestView({
 
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             {strategy === 'bearish_futures'
-              ? 'Tests Daily/Weekly EMA(4) < EMA(7), prior Day Low & Close breakdown, and post-10:15 Spot 1st 1H Low cross against Fib Support targets & 09:15 High / VWAP SL.'
+              ? 'Tests Daily/Weekly EMA(4) < EMA(7), prior Day Low & Close breakdown, and post-09:30 Spot 1st 15-min (09:15–09:30) Low break. Stop Loss is 1st 15-min High with 1:3 Targets & TSL (T1→Entry, T2→T1, T3→2.5R).'
               : 'Finds the first 09:15–14:15 1H signal passing all 14 Daily + 1H rules, enters on post-signal VWAP pullback with 45° slope, and exits on Fib Pivot targets or side-safe VWAP/Support SL.'}
           </p>
 
@@ -317,15 +329,16 @@ export function BacktestView({
                 </div>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={requireVwapSl}
-                  onChange={(e) => setRequireVwapSl(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-600 text-red-600 focus:ring-red-600"
-                />
-                Exit if 1H Close &gt; Spot VWAP (plus 09:15 High SL)
-              </label>
+              <div className="rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/60 p-3 text-[11px] space-y-1 text-slate-700 dark:text-slate-300">
+                <div className="font-semibold text-slate-900 dark:text-slate-100">
+                  15m Breakout SL &amp; 1:3 TSL Rules
+                </div>
+                <div>• Entry: Post-09:30 1st 15m Low break</div>
+                <div>• SL: 1st 15m (09:15–09:30) Candle High</div>
+                <div>• T1 (1:1) hit &rarr; Move SL to Entry</div>
+                <div>• T2 (1:2) met &rarr; Move SL to Target 1</div>
+                <div>• T3 (1:3) hit &rarr; Move SL to 2.5R</div>
+              </div>
 
               <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                 <input
@@ -424,11 +437,11 @@ export function BacktestView({
               <div className="p-6 space-y-3">
               <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
                 {strategy === 'bearish_futures'
-                  ? 'Simulates the Bearish Futures strategy over the last 1 year (365 calendar days) of 1-hour NSE bars: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, and intraday entry when Spot crosses below the 1st 1-hour (09:15) low from 10:15 onward.'
+                  ? 'Simulates the last 1 year (365 calendar days) of 15-minute NSE bars for Bearish Futures: Daily & Weekly EMA(4) < EMA(7), Daily Low & Close below prior day, entry when Spot breaks below the 1st 15-min (09:15–09:30) Low, SL at 1st 15-min High, and 1:3 Target with TSL (T1→Entry, T2→T1, T3→2.5R).'
                   : 'Simulates the last 1 year (365 calendar days) of 1-hour NSE bars across your selected basket. On each session, it detects the first 09:15–14:15 candle passing all 14 screener conditions, waits for the subsequent 1H VWAP pullback with 45° slope, and logs Fib Pivot target or side-safe VWAP/Support SL exits.'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Note: Results measure underlying Spot equity return percentages across ~250 NSE trading sessions. Historical NSE Option strike tick premiums require a broker historical options feed.
+                Note: Results measure underlying Spot equity return percentages and NSE lot P&amp;L across ~250 NSE trading sessions.
               </p>
               </div>
             </div>
@@ -437,7 +450,7 @@ export function BacktestView({
           {loading && (
             <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-8 text-sm text-slate-600 dark:text-slate-400">
               {strategy === 'bearish_futures'
-                ? 'Evaluating 1 year (365 days) of Weekly/Daily EMA(4)<EMA(7), prior Day Low breaks, and post-09:15 1H Low crosses...'
+                ? 'Evaluating 1 year (365 days) of 15-minute bars: EMA(4)<EMA(7), prior Day Low breaks, 1st 15m Low entries, 1st 15m High SL & 1:3 TSL exits...'
                 : 'Evaluating 1 year (365 days) of 1-hour bars, 14 rules, VWAP slope angles, and Fibonacci Pivot exits...'}
             </div>
           )}
@@ -515,7 +528,7 @@ export function BacktestView({
                           {data.winRatePct.toFixed(1)}%
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          1-Hour NSE Futures Basis
+                          {data.strategy === 'bearish_futures' ? '15-Min 1:3 TSL NSE Futures' : '1-Hour NSE Futures Basis'}
                         </div>
                       </div>
 
@@ -755,7 +768,7 @@ export function BacktestView({
                           <th className="py-2.5 px-3 text-right">VWAP (₹)</th>
                           <th className="py-2.5 px-3 text-right">Angle</th>
                           <th className="py-2.5 px-3">
-                            {data.strategy === 'bearish_futures' ? '1H Low & Target' : 'Pivot / Target'}
+                            {data.strategy === 'bearish_futures' ? '15m High SL & 1:3 Target' : 'Pivot / Target'}
                           </th>
                           <th className="py-2.5 px-3">Exit</th>
                           <th className="py-2.5 px-3 text-right">P&amp;L (₹ / Lot)</th>
@@ -795,7 +808,13 @@ export function BacktestView({
                               <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                                 <div>{t.pivotRef}</div>
                                 <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                                  Tgt ₹{t.targetPrice.toFixed(1)}
+                                  {data.strategy === 'bearish_futures' && t.stopLossPrice !== undefined ? (
+                                    <>
+                                      SL ₹{t.stopLossPrice.toFixed(1)} · 1:3 ₹{(t.target3Price ?? t.targetPrice).toFixed(1)}
+                                    </>
+                                  ) : (
+                                    <>Tgt ₹{t.targetPrice.toFixed(1)}</>
+                                  )}
                                 </div>
                               </td>
                               <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">

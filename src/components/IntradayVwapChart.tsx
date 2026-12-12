@@ -16,6 +16,9 @@ interface IntradayVwapChartProps {
   markers?: ChartLevelMarker[];
   optionMode?: boolean;
   isBearishSpot?: boolean;
+  highlightHhmm?: string;
+  highlightLabel?: string;
+  timeframeLabel?: string;
 }
 
 export function IntradayVwapChart({
@@ -26,13 +29,16 @@ export function IntradayVwapChart({
   markers,
   optionMode = false,
   isBearishSpot = false,
+  highlightHhmm = '10:15',
+  highlightLabel = '10:15 1H',
+  timeframeLabel = '1-Hour',
 }: IntradayVwapChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   if (!bars || bars.length < 2) {
     return (
       <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-6 text-sm text-slate-600 dark:text-slate-400">
-        1-Hour session candles unavailable for {title}.
+        {timeframeLabel} session candles unavailable for {title}.
       </div>
     );
   }
@@ -79,15 +85,16 @@ export function IntradayVwapChart({
   const meets45 = (deg: number) =>
     optionMode || !isBearishSpot ? deg >= 45 : deg <= -45;
 
-  const candleW = Math.max(18, Math.min(38, plotW / bars.length - 14));
+  const isDense = bars.length > 12;
+  const candleW = Math.max(isDense ? 7 : 18, Math.min(38, plotW / bars.length - (isDense ? 4 : 14)));
   const priceTicks = [yMax, (yMax + yMin) / 2, yMin];
 
-  const idx1015 = bars.findIndex((b) => b.hhmm === '10:15');
+  const idxHighlight = bars.findIndex((b) => b.hhmm === highlightHhmm);
   const activeBar = hoverIdx !== null && bars[hoverIdx] ? bars[hoverIdx] : bars[bars.length - 1];
-  const bar1015 = idx1015 >= 0 ? bars[idx1015] : bars[bars.length - 1];
+  const barHighlight = idxHighlight >= 0 ? bars[idxHighlight] : bars[bars.length - 1];
   const activeAngle = activeBar.vwapAngleDeg ?? 0;
   const activeAngleOk = meets45(activeAngle);
-  const bar1015Ok = meets45(bar1015.vwapAngleDeg ?? 0);
+  const barHighlightOk = meets45(barHighlight.vwapAngleDeg ?? 0);
 
   return (
     <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
@@ -112,14 +119,14 @@ export function IntradayVwapChart({
             {activeBar.hhmm} Angle: {activeAngle >= 0 ? '+' : ''}
             {activeAngle.toFixed(1)}° {activeAngleOk ? '(≥45° MET)' : '(Needs 45°)'}
           </span>
-          {activeBar.hhmm !== bar1015.hhmm && (
+          {activeBar.hhmm !== barHighlight.hhmm && (
             <span
               className={`font-semibold ${
-                bar1015Ok ? 'text-green-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
+                barHighlightOk ? 'text-green-700 dark:text-emerald-400' : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              10:15: {bar1015.vwapAngleDeg >= 0 ? '+' : ''}
-              {bar1015.vwapAngleDeg.toFixed(1)}°
+              {highlightHhmm}: {barHighlight.vwapAngleDeg >= 0 ? '+' : ''}
+              {barHighlight.vwapAngleDeg.toFixed(1)}°
             </span>
           )}
         </div>
@@ -164,22 +171,22 @@ export function IntradayVwapChart({
               );
             })}
 
-            {idx1015 >= 0 && (
+            {idxHighlight >= 0 && (
               <g>
                 <rect
-                  x={xForIndex(idx1015) - candleW * 0.85}
+                  x={xForIndex(idxHighlight) - Math.max(candleW * 0.85, 8)}
                   y={padTop}
-                  width={candleW * 1.7}
+                  width={Math.max(candleW * 1.7, 16)}
                   height={plotH}
                   className="fill-blue-100/50 dark:fill-blue-900/30"
                 />
                 <text
-                  x={xForIndex(idx1015)}
+                  x={xForIndex(idxHighlight)}
                   y={padTop - 10}
                   textAnchor="middle"
                   className="fill-blue-700 dark:fill-blue-400 text-[10px] font-mono font-semibold"
                 >
-                  10:15 1H
+                  {highlightLabel}
                 </text>
               </g>
             )}
@@ -220,6 +227,11 @@ export function IntradayVwapChart({
               const bodyH = Math.max(2.5, Math.abs(yClose - yOpen));
               const color = isUp ? '#16A34A' : '#DC2626';
               const colW = plotW / bars.length;
+              const showXLabel =
+                !isDense ||
+                b.hhmm === highlightHhmm ||
+                b.hhmm.endsWith(':15') ||
+                i === bars.length - 1;
 
               return (
                 <g
@@ -245,16 +257,18 @@ export function IntradayVwapChart({
                     fill={color}
                     opacity="0.9"
                   />
-                  <text
-                    x={cx}
-                    y={height - 10}
-                    textAnchor="middle"
-                    className={`text-[10px] font-mono ${
-                      b.hhmm === '10:15' ? 'fill-blue-700 dark:fill-blue-400 font-semibold' : 'fill-slate-500 dark:fill-slate-400'
-                    }`}
-                  >
-                    {b.hhmm}
-                  </text>
+                  {showXLabel && (
+                    <text
+                      x={cx}
+                      y={height - 10}
+                      textAnchor="middle"
+                      className={`text-[10px] font-mono ${
+                        b.hhmm === highlightHhmm ? 'fill-blue-700 dark:fill-blue-400 font-semibold' : 'fill-slate-500 dark:fill-slate-400'
+                      }`}
+                    >
+                      {b.hhmm}
+                    </text>
+                  )}
                 </g>
               );
             })}

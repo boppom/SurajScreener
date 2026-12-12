@@ -278,6 +278,14 @@ export interface IntradaySetupResponse {
     low: number;
     close: number;
   };
+  first15mCandle?: {
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  } | null;
+  bars15m?: IntradayBar[];
   candle1015: {
     found: boolean;
     time: string;
@@ -327,6 +335,11 @@ export interface BacktestTrade {
   vwapAngleDeg: number;
   pivotRef: string;
   targetPrice: number;
+  stopLossPrice?: number;
+  target1Price?: number;
+  target2Price?: number;
+  target3Price?: number;
+  tsl25Price?: number;
   exitTime: string;
   exitPrice: number;
   lotSize?: number;
@@ -438,6 +451,10 @@ export interface StockEntryAlertCard {
   spotLowBroken?: boolean;
   prevDailyLow?: number | null;
   spotLowBrokenAt?: string | null;
+  first15mLow?: number | null;
+  first15mHigh?: number | null;
+  first15mLowBroken?: boolean;
+  first15mLowBrokenAt?: string | null;
   first1hLow?: number | null;
   first1hLowBroken?: boolean;
   first1hLowBrokenAt?: string | null;
@@ -445,7 +462,8 @@ export interface StockEntryAlertCard {
   optFirst1hHighBroken?: boolean;
   optFirst1hHighBrokenAt?: string | null;
   entryReady?: boolean;
-  entryTrigger?: 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  entryTrigger?: 'BOTH' | 'SPOT_15M_LOW' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  spotPlan?: BearishFuturesSpotPlan | null;
   signalSlot?: string;
   matchedSlots?: string[];
   nextWaitSlot?: string | null;
@@ -666,6 +684,28 @@ export interface BearishFuturesAtmPePlan {
   pivotsBasis?: string;
 }
 
+export interface BearishFuturesSpotTarget {
+  step: number;
+  label: string;
+  price: number;
+  tslLabel: string;
+  tslPrice: number;
+  hit: boolean;
+}
+
+export interface BearishFuturesSpotPlan {
+  entrySpot: number;
+  slSpot: number;
+  riskPerUnit: number;
+  t1Spot: number;
+  t2Spot: number;
+  t3Spot: number;
+  tsl25Spot: number;
+  stoppedOut: boolean;
+  targets: BearishFuturesSpotTarget[];
+  activeTsl: OptionActiveTsl;
+}
+
 export interface BearishFuturesMatch {
   symbol: string;
   displaySymbol: string;
@@ -680,6 +720,10 @@ export interface BearishFuturesMatch {
   prevDailyLow: number;
   spotLowBroken: boolean;
   spotLowBrokenAt: string;
+  first15mLow?: number | null;
+  first15mHigh?: number | null;
+  first15mLowBroken?: boolean;
+  first15mLowBrokenAt?: string | null;
   first1hLow: number;
   first1hLowBroken: boolean;
   first1hLowBrokenAt: string | null;
@@ -687,7 +731,7 @@ export interface BearishFuturesMatch {
   optFirst1hHighBroken?: boolean;
   optFirst1hHighBrokenAt?: string | null;
   entryReady?: boolean;
-  entryTrigger?: 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  entryTrigger?: 'BOTH' | 'SPOT_15M_LOW' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
   entryTriggeredAt?: string | null;
   spotCloseBelowPrevLow: boolean;
   spotVwap?: number;
@@ -698,6 +742,7 @@ export interface BearishFuturesMatch {
   weeklyEma4: number;
   weeklyEma7: number;
   lastBarTime: string;
+  spotPlan?: BearishFuturesSpotPlan | null;
   spotStopLoss: {
     level: number;
     brokenOnLastClose: boolean;

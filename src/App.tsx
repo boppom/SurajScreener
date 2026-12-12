@@ -513,14 +513,14 @@ export default function App() {
       const ready = bfPayload.results
         .filter((r) =>
           Boolean(
-            (r.first1hLowBroken || r.optFirst1hHighBroken || r.entryReady) &&
+            (r.first15mLowBroken ?? r.first1hLowBroken ?? r.entryReady) &&
               r.changePct <= -1.5 &&
               r.spotMove150Passed !== false
           )
         )
         .filter((r) => {
           const crossTime =
-            r.entryTriggeredAt || r.first1hLowBrokenAt || r.optFirst1hHighBrokenAt;
+            r.entryTriggeredAt || r.first15mLowBrokenAt || r.first1hLowBrokenAt;
           return isBearishCrossCurrent(
             crossTime,
             r.sessionDate || sessionDay,
@@ -529,8 +529,8 @@ export default function App() {
           );
         })
         .sort((a, b) => {
-          const tA = a.entryTriggeredAt || a.first1hLowBrokenAt || a.optFirst1hHighBrokenAt || '99:99';
-          const tB = b.entryTriggeredAt || b.first1hLowBrokenAt || b.optFirst1hHighBrokenAt || '99:99';
+          const tA = a.entryTriggeredAt || a.first15mLowBrokenAt || a.first1hLowBrokenAt || '99:99';
+          const tB = b.entryTriggeredAt || b.first15mLowBrokenAt || b.first1hLowBrokenAt || '99:99';
           if (tA !== tB) return tA.localeCompare(tB);
           return a.displaySymbol.localeCompare(b.displaySymbol);
         });
@@ -541,20 +541,17 @@ export default function App() {
       markAlertsReceived(unseen.map(bfAlertKey));
 
       const formatReason = (r: BearishFuturesResponse['results'][number]) => {
-        if (r.first1hLowBroken && r.optFirst1hHighBroken) {
-          return `Spot 1H Low (${r.first1hLowBrokenAt ?? '—'}) & Opt 1H High (${r.optFirst1hHighBrokenAt ?? '—'})`;
-        }
-        if (r.first1hLowBroken) {
-          return `Spot 1H Low < ₹${(r.first1hLow ?? 0).toFixed(2)} crossed ${r.first1hLowBrokenAt ?? 'Intraday'} IST`;
-        }
-        return `Option 1H High > ₹${(r.optFirst1hHigh ?? 0).toFixed(2)} crossed ${r.optFirst1hHighBrokenAt ?? 'Intraday'} IST`;
+        const low15 = Number(r.first15mLow ?? r.first1hLow ?? 0);
+        const high15 = Number(r.first15mHigh ?? r.spotStopLoss?.level ?? 0);
+        const crossAt = r.first15mLowBrokenAt ?? r.first1hLowBrokenAt ?? 'Intraday';
+        return `Spot 1st 15m Low < ₹${low15.toFixed(2)} crossed ${crossAt} IST · 15m High SL ₹${high15.toFixed(2)}`;
       };
 
       // Group alerts by exact cross timestamp so alerts follow each time cross chronologically, not lumped together
       const groupsByTime = new Map<string, BearishFuturesResponse['results'][number][]>();
       for (const r of unseen) {
         const crossTime =
-          r.entryTriggeredAt || r.first1hLowBrokenAt || r.optFirst1hHighBrokenAt || 'Intraday';
+          r.entryTriggeredAt || r.first15mLowBrokenAt || r.first1hLowBrokenAt || 'Intraday';
         const list = groupsByTime.get(crossTime) ?? [];
         list.push(r);
         groupsByTime.set(crossTime, list);
@@ -593,9 +590,9 @@ export default function App() {
         pushAlertPopup({
           title:
             itemsAtTime.length === 1
-              ? `${first.displaySymbol} Bearish Cross · ${crossTime} IST`
-              : `${itemsAtTime.length} Stocks Crossed at ${crossTime} IST`,
-          sourceLabel: 'Bearish Futures · 1st 1H Low/High Cross',
+              ? `${first.displaySymbol} Bearish 15m Cross · ${crossTime} IST`
+              : `${itemsAtTime.length} Stocks Crossed 15m Low at ${crossTime} IST`,
+          sourceLabel: 'Bearish Futures · 1st 15m Low Cross',
           detail: summary,
           rows,
           extraCount: Math.max(0, itemsAtTime.length - 3),
@@ -617,7 +614,7 @@ export default function App() {
       if (latestGroup) {
         const [latestTime, latestItems] = latestGroup;
         sendDesktopAlertNotification(
-          `Bearish 1H Cross at ${latestTime} IST (${latestItems.length} Stock${latestItems.length > 1 ? 's' : ''})`,
+          `Bearish 15m Cross at ${latestTime} IST (${latestItems.length} Stock${latestItems.length > 1 ? 's' : ''})`,
           latestItems.map((r) => `${r.displaySymbol} ${r.atmPe.contract}`).join(', '),
           `bf-cross-${sessionDay}-${latestTime}`
         );
@@ -968,21 +965,27 @@ export default function App() {
             if (!a) return r;
             const nextChgPct = a.spotChangePct ?? a.changePct ?? r.changePct;
             const moveOk = a.spotMove150Passed ?? nextChgPct <= -1.5;
-            const entryReady = Boolean(
-              (a.first1hLowBroken || a.optFirst1hHighBroken || a.entryReady) && moveOk
-            );
+            const broken15 = Boolean(a.first15mLowBroken ?? a.first1hLowBroken);
+            const broken15At = a.first15mLowBrokenAt ?? a.first1hLowBrokenAt ?? r.first15mLowBrokenAt ?? r.first1hLowBrokenAt;
+            const entryReady = Boolean((broken15 || a.entryReady) && moveOk);
+            const high15 = a.first15mHigh ?? r.first15mHigh ?? r.spotStopLoss?.level;
             return {
               ...r,
               lastPrice: a.spotClose ?? r.lastPrice,
               changePct: nextChgPct,
               spotMove150Passed: moveOk,
-              first1hLowBroken: Boolean(a.first1hLowBroken),
-              first1hLowBrokenAt: a.first1hLowBrokenAt ?? r.first1hLowBrokenAt,
-              optFirst1hHighBroken: Boolean(a.optFirst1hHighBroken),
-              optFirst1hHighBrokenAt: a.optFirst1hHighBrokenAt ?? r.optFirst1hHighBrokenAt,
+              first15mLow: a.first15mLow ?? r.first15mLow ?? r.first1hLow,
+              first15mHigh: high15,
+              first15mLowBroken: broken15,
+              first15mLowBrokenAt: broken15At,
+              first1hLowBroken: broken15,
+              first1hLowBrokenAt: broken15At,
+              optFirst1hHighBroken: false,
+              optFirst1hHighBrokenAt: null,
+              spotPlan: a.spotPlan ?? r.spotPlan,
               entryReady,
-              entryTrigger: a.entryTrigger ?? r.entryTrigger,
-              entryTriggeredAt: a.vwapHitAt ?? r.entryTriggeredAt,
+              entryTrigger: a.entryTrigger ?? (broken15 ? 'SPOT_15M_LOW' : r.entryTrigger),
+              entryTriggeredAt: a.vwapHitAt ?? broken15At ?? r.entryTriggeredAt,
             };
           });
           const updated = {
