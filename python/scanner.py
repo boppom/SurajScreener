@@ -1221,6 +1221,61 @@ def fetch_groww_option_5m(
     return bars
 
 
+def fetch_groww_option_15m(
+    contract_id: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 18,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Real NSE 15-minute option candles from Groww charting service.
+    """
+    cache_key = hashlib.md5(f"groww_opt_15m|{contract_id}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if cached is not None:
+            return cached
+
+    end_ms = int(time.time() * 1000)
+    start_ms = end_ms - 6 * 86400 * 1000
+    url = (
+        f"https://groww.in/v1/api/stocks_fo_data/v1/charting_service/chart/exchange/NSE/segment/FNO/{urllib.parse.quote(contract_id)}"
+        f"?endTimeInMillis={end_ms}&intervalInMinutes=15&startTimeInMillis={start_ms}"
+    )
+    data = _fetch_groww_json(url, timeout=6)
+    candles = data.get("candles") if isinstance(data, dict) else None
+    if not candles:
+        return None
+
+    bars: List[Dict[str, Any]] = []
+    for c in candles:
+        if not isinstance(c, list) or len(c) < 5:
+            continue
+        ts, o, h, l, cl = c[0], c[1], c[2], c[3], c[4]
+        vol = c[5] if len(c) > 5 else 0
+        if o is None or h is None or l is None or cl is None:
+            continue
+        dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+        hhmm = dt_ist.strftime("%H:%M")
+        bars.append(
+            {
+                "ts": int(ts),
+                "date": dt_ist.strftime("%Y-%m-%d"),
+                "hhmm": hhmm,
+                "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(cl), 2),
+                "volume": int(vol or 0),
+            }
+        )
+    bars = [b for b in _convert_groww_cumulative_volumes(bars) if "09:15" <= b["hhmm"] <= "15:15"]
+    if not bars:
+        return None
+    _write_cache(cache_key, bars)
+    return bars
+
+
 def fetch_single_sector_perf(sym: str, name: str, candle_slot: str, use_cache: bool) -> Optional[Dict[str, Any]]:
     daily = fetch_yahoo_bars(sym, "1d", "1mo", use_cache=use_cache)
     if not daily or len(daily) < 2:
@@ -2381,6 +2436,42 @@ def build_option_contract_chart(
     }
 
 
+def _aggregate_5m_to_15m_bars(bars_5m: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for b in sorted(bars_5m, key=lambda x: (str(x.get("hhmm", "")), int(x.get("ts") or 0))):
+        hhmm = str(b.get("hhmm", ""))
+        if not ("09:15" <= hhmm <= "15:29"):
+            continue
+        try:
+            hh, mm = int(hhmm[:2]), int(hhmm[3:5])
+        except Exception:
+            continue
+        total_min = hh * 60 + mm
+        slot_min = 9 * 60 + 15 + ((total_min - (9 * 60 + 15)) // 15) * 15
+        slot_hhmm = f"{slot_min // 60:02d}:{slot_min % 60:02d}"
+        if slot_hhmm > "15:15":
+            slot_hhmm = "15:15"
+        buckets.setdefault(slot_hhmm, []).append(b)
+    out: List[Dict[str, Any]] = []
+    for slot_hhmm in sorted(buckets.keys()):
+        grp = buckets[slot_hhmm]
+        d_str = str(grp[0].get("date", ""))
+        out.append(
+            {
+                "ts": int(grp[0].get("ts") or 0),
+                "date": d_str,
+                "hhmm": slot_hhmm,
+                "time": f"{d_str} {slot_hhmm}".strip(),
+                "open": round(float(grp[0]["open"]), 2),
+                "high": round(max(float(x["high"]) for x in grp), 2),
+                "low": round(min(float(x["low"]) for x in grp), 2),
+                "close": round(float(grp[-1]["close"]), 2),
+                "volume": sum(int(x.get("volume") or 0) for x in grp),
+            }
+        )
+    return out
+
+
 def _detect_bearish_15m_cross(
     sym: str,
     sess_date: str,
@@ -2389,12 +2480,17 @@ def _detect_bearish_15m_cross(
     fallback_high: Optional[float] = None,
     use_cache: bool = True,
     live_poll: bool = False,
+    pe_atm: Optional[Dict[str, Any]] = None,
+    hv: float = 0.28,
 ) -> Dict[str, Any]:
     """
     Bearish Futures entry rule:
-    Wait for the 1st 15-minute candle (09:15-09:30 IST) to complete, then check post-09:30
-    5-minute / 15-minute bars (hhmm >= '09:30') for Spot crossing below 1st 15m Low.
-    SL is the 1st 15m candle High.
+    1) Wait for the 1st 15-minute candle (09:15-09:30 IST) to complete on Spot AND ATM PE Option.
+    2) Check post-09:30 5-minute / 15-minute bars (hhmm >= '09:30') for:
+       - Spot crossing below Spot 1st 15m Low (< first_15m_low)
+       - ATM PE Option crossing above Option 1st 15m High (> opt_first_15m_high)
+    3) Both conditions must be met before qualifying for Entry & Exit.
+    SL is the Spot 1st 15m candle High.
     """
     ttl = 14 if live_poll else 20
     spot_15m_raw = fetch_groww_cash_15m(sym, use_cache=use_cache, ttl_seconds=ttl)
@@ -2421,6 +2517,8 @@ def _detect_bearish_15m_cross(
         ],
         key=lambda x: (str(x.get("hhmm", "")), int(x.get("ts") or 0)),
     )
+    if not sess_15m and sess_5m:
+        sess_15m = _aggregate_5m_to_15m_bars(sess_5m)
 
     first_15m_bar = next((b for b in sess_15m if b.get("hhmm") == "09:15"), None)
     if first_15m_bar is None:
@@ -2461,9 +2559,9 @@ def _detect_bearish_15m_cross(
     first_15m_low_broken_at: Optional[str] = None
     post_cross_spot_bars: List[Dict[str, Any]] = []
 
+    post_5m = [b for b in sess_5m if str(b.get("hhmm", "")) >= "09:30"]
+    post_15m = [b for b in sess_15m if str(b.get("hhmm", "")) >= "09:30"]
     if first_15m_low is not None and first_15m_bar is not None:
-        post_5m = [b for b in sess_5m if str(b.get("hhmm", "")) >= "09:30"]
-        post_15m = [b for b in sess_15m if str(b.get("hhmm", "")) >= "09:30"]
         if post_5m:
             hit_idx = next(
                 (idx for idx, b in enumerate(post_5m) if float(b["low"]) < first_15m_low),
@@ -2483,8 +2581,145 @@ def _detect_bearish_15m_cross(
                 first_15m_low_broken_at = str(post_15m[hit_idx]["hhmm"])
                 post_cross_spot_bars = post_15m[hit_idx + 1 :]
 
+    # Option (ATM PE) 1st 15-min High Break Verification
+    opt_cid = pe_atm.get("contractId") if isinstance(pe_atm, dict) else None
+    opt_live_ltp = float(pe_atm.get("currentPremium") or 0.0) if isinstance(pe_atm, dict) else 0.0
+    sess_opt_15m: List[Dict[str, Any]] = []
+    sess_opt_5m: List[Dict[str, Any]] = []
+    if opt_cid:
+        raw_opt_15m = fetch_groww_option_15m(opt_cid, use_cache=use_cache, ttl_seconds=ttl)
+        raw_opt_5m = fetch_groww_option_5m(opt_cid, use_cache=use_cache, ttl_seconds=ttl)
+        sess_opt_15m = sorted(
+            [
+                dict(b)
+                for b in (raw_opt_15m or [])
+                if b.get("date") == sess_date and "09:15" <= str(b.get("hhmm", "")) <= "15:15"
+            ],
+            key=lambda x: (str(x.get("hhmm", "")), int(x.get("ts") or 0)),
+        )
+        sess_opt_5m = sorted(
+            [
+                dict(b)
+                for b in (raw_opt_5m or [])
+                if b.get("date") == sess_date and "09:15" <= str(b.get("hhmm", "")) <= "15:30"
+            ],
+            key=lambda x: (str(x.get("hhmm", "")), int(x.get("ts") or 0)),
+        )
+        if not sess_opt_15m and sess_opt_5m:
+            sess_opt_15m = _aggregate_5m_to_15m_bars(sess_opt_5m)
+
+    opt_first_15m_bar = next((b for b in sess_opt_15m if b.get("hhmm") == "09:15"), None)
+    if opt_first_15m_bar is None and sess_opt_5m:
+        m5_opt_open = [b for b in sess_opt_5m if "09:15" <= str(b.get("hhmm", "")) <= "09:25"]
+        if m5_opt_open:
+            opt_first_15m_bar = {
+                "ts": int(m5_opt_open[0].get("ts") or 0),
+                "date": sess_date,
+                "hhmm": "09:15",
+                "time": f"{sess_date} 09:15",
+                "open": round(float(m5_opt_open[0]["open"]), 2),
+                "high": round(max(float(b["high"]) for b in m5_opt_open), 2),
+                "low": round(min(float(b["low"]) for b in m5_opt_open), 2),
+                "close": round(float(m5_opt_open[-1]["close"]), 2),
+                "volume": sum(int(b.get("volume") or 0) for b in m5_opt_open),
+            }
+
+    # BSM fallback ONLY if Groww 15m/5m option bars are unavailable for this contract
+    if opt_first_15m_bar is None and isinstance(pe_atm, dict) and sess_15m:
+        strike_val = float(pe_atm.get("strike") or 0.0)
+        if strike_val > 0:
+            dte_days = max(0.35, float(pe_atm.get("dteDays") or 7.0))
+            iv_pct = pe_atm.get("impliedVolPct")
+            sigma_val = max(0.08, float(iv_pct) / 100.0) if iv_pct else hv
+            total_bars_15 = max(1, len(sess_15m))
+            bsm_15m: List[Dict[str, Any]] = []
+            for idx15, sb15 in enumerate(sess_15m):
+                t_b = max(0.08 / 365.0, (dte_days - (idx15 / total_bars_15) * 0.5) / 365.0)
+                o_p, _ = bsm_option_price(float(sb15["open"]), strike_val, "PE", sigma_val, t_b)
+                c_p, _ = bsm_option_price(float(sb15["close"]), strike_val, "PE", sigma_val, t_b)
+                h_p, _ = bsm_option_price(float(sb15["low"]), strike_val, "PE", sigma_val, t_b)
+                l_p, _ = bsm_option_price(float(sb15["high"]), strike_val, "PE", sigma_val, t_b)
+                bsm_15m.append(
+                    {
+                        "ts": int(sb15.get("ts") or 0),
+                        "date": sess_date,
+                        "hhmm": str(sb15.get("hhmm", "")),
+                        "time": str(sb15.get("time", "")),
+                        "open": round(o_p, 2),
+                        "high": round(max(o_p, c_p, h_p, l_p), 2),
+                        "low": round(min(o_p, c_p, h_p, l_p), 2),
+                        "close": round(c_p, 2),
+                        "volume": int(sb15.get("volume") or 0),
+                    }
+                )
+            sess_opt_15m = bsm_15m
+            opt_first_15m_bar = next((b for b in sess_opt_15m if b.get("hhmm") == "09:15"), sess_opt_15m[0] if sess_opt_15m else None)
+
+    opt_first_15m_high: Optional[float] = (
+        round(float(opt_first_15m_bar["high"]), 2) if opt_first_15m_bar is not None else None
+    )
+    opt_first_15m_low: Optional[float] = (
+        round(float(opt_first_15m_bar["low"]), 2) if opt_first_15m_bar is not None else None
+    )
+    opt_first_15m_high_broken = False
+    opt_first_15m_high_broken_at: Optional[str] = None
+
+    if opt_first_15m_high is not None and opt_first_15m_bar is not None:
+        post_opt_5m = [b for b in sess_opt_5m if str(b.get("hhmm", "")) >= "09:30"]
+        post_opt_15m = [b for b in sess_opt_15m if str(b.get("hhmm", "")) >= "09:30"]
+        if post_opt_5m:
+            opt_hit = next(
+                (b for b in post_opt_5m if float(b["high"]) > opt_first_15m_high),
+                None,
+            )
+            if opt_hit is not None:
+                opt_first_15m_high_broken = True
+                opt_first_15m_high_broken_at = str(opt_hit["hhmm"])
+        elif post_opt_15m:
+            opt_hit = next(
+                (b for b in post_opt_15m if float(b["high"]) > opt_first_15m_high),
+                None,
+            )
+            if opt_hit is not None:
+                opt_first_15m_high_broken = True
+                opt_first_15m_high_broken_at = str(opt_hit["hhmm"])
+
+        if not opt_first_15m_high_broken and opt_live_ltp > opt_first_15m_high and (post_opt_5m or post_opt_15m or post_5m or post_15m):
+            opt_first_15m_high_broken = True
+            opt_first_15m_high_broken_at = (
+                str(post_opt_5m[-1]["hhmm"])
+                if post_opt_5m
+                else (
+                    str(post_opt_15m[-1]["hhmm"])
+                    if post_opt_15m
+                    else (str(post_5m[-1]["hhmm"]) if post_5m else str(post_15m[-1]["hhmm"]))
+                )
+            )
+
+    if opt_live_ltp > 0 and sess_opt_15m:
+        sess_opt_15m[-1] = dict(sess_opt_15m[-1])
+        sess_opt_15m[-1]["close"] = round(opt_live_ltp, 2)
+        sess_opt_15m[-1]["high"] = round(max(float(sess_opt_15m[-1]["high"]), opt_live_ltp), 2)
+        sess_opt_15m[-1]["low"] = round(min(float(sess_opt_15m[-1]["low"]), opt_live_ltp), 2)
+
     spot_15m_vwap = compute_vwap_with_angle(sess_15m) if sess_15m else []
-    bf_entry_trigger = "SPOT_15M_LOW" if first_15m_low_broken else None
+    opt_15m_vwap = compute_vwap_with_angle(sess_opt_15m, norm_pct=2.0) if sess_opt_15m else []
+
+    both_broken = bool(first_15m_low_broken and opt_first_15m_high_broken)
+    if both_broken:
+        bf_entry_trigger: Optional[str] = "BOTH_15M"
+        t_spot = first_15m_low_broken_at or "09:30"
+        t_opt = opt_first_15m_high_broken_at or "09:30"
+        bf_triggered_at: Optional[str] = max(t_spot, t_opt)
+    elif first_15m_low_broken:
+        bf_entry_trigger = "SPOT_15M_LOW"
+        bf_triggered_at = first_15m_low_broken_at
+    elif opt_first_15m_high_broken:
+        bf_entry_trigger = "OPT_15M_HIGH"
+        bf_triggered_at = opt_first_15m_high_broken_at
+    else:
+        bf_entry_trigger = None
+        bf_triggered_at = None
 
     return {
         "first15mLow": first_15m_low,
@@ -2493,9 +2728,15 @@ def _detect_bearish_15m_cross(
         "first15mLowBrokenAt": first_15m_low_broken_at,
         "first15mBar": first_15m_bar,
         "spot15mBars": spot_15m_vwap,
+        "optFirst15mHigh": opt_first_15m_high,
+        "optFirst15mLow": opt_first_15m_low,
+        "optFirst15mHighBroken": opt_first_15m_high_broken,
+        "optFirst15mHighBrokenAt": opt_first_15m_high_broken_at,
+        "optFirst15mBar": opt_first_15m_bar,
+        "opt15mBars": opt_15m_vwap,
         "postCrossSpotBars": post_cross_spot_bars,
-        "entryReady": first_15m_low_broken,
-        "entryTriggeredAt": first_15m_low_broken_at,
+        "entryReady": both_broken,
+        "entryTriggeredAt": bf_triggered_at,
         "entryTrigger": bf_entry_trigger,
     }
 
@@ -2509,6 +2750,7 @@ def build_bearish_breakout_option_plan(
     post_cross_spot_bars: Optional[List[Dict[str, Any]]],
     spot_close: float,
     hv: float,
+    opt_first_15m_high: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Bearish Futures 1st 15-Min Breakout Plan (Spot & ATM PE):
@@ -2631,8 +2873,14 @@ def build_bearish_breakout_option_plan(
             bar_hi = float(break_opt_bar["high"])
             if bar_hi >= bar_lo > 0:
                 bsm_entry_prem = min(bar_hi, max(bar_lo, bsm_entry_prem))
+    if opt_first_15m_high is not None and opt_first_15m_high > 0:
+        bsm_entry_prem = max(bsm_entry_prem, float(opt_first_15m_high))
     entry_prem = max(0.5, round(bsm_entry_prem, 2))
-    entry_rule = f"Spot 1st 15m Low (< ₹{spot_entry:.2f})"
+    entry_rule = (
+        f"Spot 15m Low (< ₹{spot_entry:.2f}) & Opt 15m High (> ₹{opt_first_15m_high:.2f})"
+        if opt_first_15m_high is not None and opt_first_15m_high > 0
+        else f"Spot 1st 15m Low (< ₹{spot_entry:.2f})"
+    )
 
     bsm_sl_prem = float(bsm_option_price(spot_sl, strike, "PE", sigma, dte_days / 365.0)[0])
     opt_sl = round(max(0.05, min(entry_prem * 0.95, bsm_sl_prem)), 2)
@@ -3404,6 +3652,78 @@ def evaluate_hourly_vwap_pivot(
                 sess_15m_insp[-1]["low"] = round(min(float(sess_15m_insp[-1]["low"]), live_ltp), 2)
             spot_15m_vwap = compute_vwap_with_angle(sess_15m_insp)
             first_15m_bar_info = next((b for b in spot_15m_vwap if b.get("hhmm") == "09:15"), spot_15m_vwap[0])
+
+        pe_chart = option_charts.get("pe_atm")
+        if pe_chart:
+            opt_15m_vwap_insp: List[Dict[str, Any]] = []
+            opt_cid_insp = pe_chart.get("contractId")
+            if opt_cid_insp:
+                raw_opt_15m_insp = fetch_groww_option_15m(opt_cid_insp, use_cache=use_cache, ttl_seconds=intraday_ttl)
+                sess_opt_15m_insp = sorted(
+                    [
+                        dict(b)
+                        for b in (raw_opt_15m_insp or [])
+                        if b.get("date") == latest_date and "09:15" <= str(b.get("hhmm", "")) <= "15:15"
+                    ],
+                    key=lambda x: (str(x.get("hhmm", "")), int(x.get("ts") or 0)),
+                )
+                if not sess_opt_15m_insp:
+                    raw_opt_5m_insp = fetch_groww_option_5m(opt_cid_insp, use_cache=use_cache, ttl_seconds=intraday_ttl)
+                    sess_opt_5m_insp = [
+                        dict(b)
+                        for b in (raw_opt_5m_insp or [])
+                        if b.get("date") == latest_date and "09:15" <= str(b.get("hhmm", "")) <= "15:30"
+                    ]
+                    if sess_opt_5m_insp:
+                        sess_opt_15m_insp = _aggregate_5m_to_15m_bars(sess_opt_5m_insp)
+                if sess_opt_15m_insp:
+                    live_opt_ltp_insp = float(pe_chart.get("currentPremium") or 0.0)
+                    if live_opt_ltp_insp > 0:
+                        sess_opt_15m_insp[-1] = dict(sess_opt_15m_insp[-1])
+                        sess_opt_15m_insp[-1]["close"] = round(live_opt_ltp_insp, 2)
+                        sess_opt_15m_insp[-1]["high"] = round(max(float(sess_opt_15m_insp[-1]["high"]), live_opt_ltp_insp), 2)
+                        sess_opt_15m_insp[-1]["low"] = round(min(float(sess_opt_15m_insp[-1]["low"]), live_opt_ltp_insp), 2)
+                    opt_15m_vwap_insp = compute_vwap_with_angle(sess_opt_15m_insp, norm_pct=2.0)
+
+            if not opt_15m_vwap_insp and spot_15m_vwap:
+                strike_insp = float(pe_chart.get("strike") or 0.0)
+                dte_insp = max(0.35, float(pe_chart.get("dteDays") or 7.0))
+                iv_insp = pe_chart.get("impliedVolPct")
+                sig_insp = max(0.08, float(iv_insp) / 100.0) if iv_insp else hv
+                if strike_insp > 0:
+                    total_b15 = max(1, len(spot_15m_vwap))
+                    bsm_opt_15m: List[Dict[str, Any]] = []
+                    for idx15, sb15 in enumerate(spot_15m_vwap):
+                        t_b = max(0.08 / 365.0, (dte_insp - (idx15 / total_b15) * 0.5) / 365.0)
+                        o_p, _ = bsm_option_price(float(sb15["open"]), strike_insp, "PE", sig_insp, t_b)
+                        c_p, _ = bsm_option_price(float(sb15["close"]), strike_insp, "PE", sig_insp, t_b)
+                        h_p, _ = bsm_option_price(float(sb15["low"]), strike_insp, "PE", sig_insp, t_b)
+                        l_p, _ = bsm_option_price(float(sb15["high"]), strike_insp, "PE", sig_insp, t_b)
+                        bsm_opt_15m.append(
+                            {
+                                "ts": int(sb15.get("ts") or 0),
+                                "date": latest_date,
+                                "hhmm": str(sb15.get("hhmm", "")),
+                                "time": str(sb15.get("time", "")),
+                                "open": round(o_p, 2),
+                                "high": round(max(o_p, c_p, h_p, l_p), 2),
+                                "low": round(min(o_p, c_p, h_p, l_p), 2),
+                                "close": round(c_p, 2),
+                                "volume": int(sb15.get("volume") or 0),
+                            }
+                        )
+                    opt_15m_vwap_insp = compute_vwap_with_angle(bsm_opt_15m, norm_pct=2.0)
+
+            if opt_15m_vwap_insp:
+                opt_first15 = next((b for b in opt_15m_vwap_insp if b.get("hhmm") == "09:15"), opt_15m_vwap_insp[0])
+                pe_chart["bars15m"] = opt_15m_vwap_insp
+                pe_chart["first15mCandle"] = {
+                    "time": opt_first15["hhmm"],
+                    "open": opt_first15["open"],
+                    "high": opt_first15["high"],
+                    "low": opt_first15["low"],
+                    "close": opt_first15["close"],
+                }
 
     return {
         "symbol": sym,
@@ -4479,7 +4799,12 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 first_15m_high: Optional[float] = None
                 first_15m_low_broken = False
                 first_15m_low_broken_at: Optional[str] = None
+                opt_first_15m_high: Optional[float] = None
+                opt_first_15m_low: Optional[float] = None
+                opt_first_15m_high_broken = False
+                opt_first_15m_high_broken_at: Optional[str] = None
                 post_cross_spot_bars: List[Dict[str, Any]] = []
+                hv_val = float(setup.get("hvPct", 28.0)) / 100.0
                 if src == "bearish_futures":
                     bf_cross = _detect_bearish_15m_cross(
                         sym=sym,
@@ -4487,24 +4812,32 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                         bars_1h=bars_1h,
                         use_cache=use_cache,
                         live_poll=live_poll,
+                        pe_atm=oc,
+                        hv=hv_val,
                     )
                     first_15m_low = bf_cross["first15mLow"]
                     first_15m_high = bf_cross["first15mHigh"]
                     first_15m_low_broken = bf_cross["first15mLowBroken"]
                     first_15m_low_broken_at = bf_cross["first15mLowBrokenAt"]
+                    opt_first_15m_high = bf_cross["optFirst15mHigh"]
+                    opt_first_15m_low = bf_cross["optFirst15mLow"]
+                    opt_first_15m_high_broken = bf_cross["optFirst15mHighBroken"]
+                    opt_first_15m_high_broken_at = bf_cross["optFirst15mHighBrokenAt"]
                     post_cross_spot_bars = bf_cross.get("postCrossSpotBars") or []
                     bf_entry_trigger = bf_cross["entryTrigger"]
                     bf_entry_at = bf_cross["entryTriggeredAt"]
                     triggered = bool(bf_cross["entryReady"] and move_150_ok)
                     if bf_cross["entryReady"]:
                         vwap_hit_at = bf_entry_at
-                        trigger_source = f"Spot 15m Low < ₹{(first_15m_low or 0):.2f}"
+                        trigger_source = (
+                            f"Spot 15m Low < ₹{(first_15m_low or 0):.2f} & Opt 15m High > ₹{(opt_first_15m_high or 0):.2f}"
+                        )
                     first_1h_low = first_15m_low
                     first_1h_low_broken = first_15m_low_broken
                     first_1h_low_broken_at = first_15m_low_broken_at
-                    opt_first_1h_high = None
-                    opt_first_1h_high_broken = False
-                    opt_first_1h_high_broken_at = None
+                    opt_first_1h_high = opt_first_15m_high
+                    opt_first_1h_high_broken = opt_first_15m_high_broken
+                    opt_first_1h_high_broken_at = opt_first_15m_high_broken_at
                 else:
                     first_1h_low = round(float(bars_1h[0]["low"]), 2) if bars_1h else None
                     first_1h_low_broken = False
@@ -4520,7 +4853,6 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                 spot_plan_val = None
 
                 if src == "bearish_futures":
-                    hv_val = float(setup.get("hvPct", 28.0)) / 100.0
                     bf_plan = build_bearish_breakout_option_plan(
                         pe_atm=oc,
                         first_15m_low=first_15m_low,
@@ -4530,6 +4862,7 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                         post_cross_spot_bars=post_cross_spot_bars,
                         spot_close=float(setup["spotClose"]),
                         hv=hv_val,
+                        opt_first_15m_high=opt_first_15m_high,
                     )
                     opt_entry = bf_plan["entryPremium"]
                     first_low = bf_plan["firstCandleLowSl"]
@@ -4580,6 +4913,10 @@ def run_entry_alerts(config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
                     "first15mHigh": first_15m_high,
                     "first15mLowBroken": first_15m_low_broken,
                     "first15mLowBrokenAt": first_15m_low_broken_at,
+                    "optFirst15mHigh": opt_first_15m_high,
+                    "optFirst15mLow": opt_first_15m_low,
+                    "optFirst15mHighBroken": opt_first_15m_high_broken,
+                    "optFirst15mHighBrokenAt": opt_first_15m_high_broken_at,
                     "first1hLow": first_1h_low,
                     "first1hLowBroken": first_1h_low_broken,
                     "first1hLowBrokenAt": first_1h_low_broken_at,
@@ -5705,6 +6042,7 @@ def evaluate_bearish_futures_stock(
     break_bar = next((b for b in bars_1h if b["low"] < prev_spot_low), None)
     spot_low_broken_at = break_bar["hhmm"] if break_bar else (bars_1h[-1]["hhmm"] if bars_1h else "Intraday")
 
+    hv_val = float(setup.get("hvPct", 28.0)) / 100.0
     bf_cross = _detect_bearish_15m_cross(
         sym=symbol,
         sess_date=str(setup.get("sessionDate") or d_cur["date"]),
@@ -5713,11 +6051,17 @@ def evaluate_bearish_futures_stock(
         fallback_high=d_cur["high"],
         use_cache=use_cache,
         live_poll=False,
+        pe_atm=pe_atm,
+        hv=hv_val,
     )
     first_15m_low = bf_cross["first15mLow"]
     first_15m_high = bf_cross["first15mHigh"]
     first_15m_low_broken = bf_cross["first15mLowBroken"]
     first_15m_low_broken_at = bf_cross["first15mLowBrokenAt"]
+    opt_first_15m_high = bf_cross["optFirst15mHigh"]
+    opt_first_15m_low = bf_cross["optFirst15mLow"]
+    opt_first_15m_high_broken = bf_cross["optFirst15mHighBroken"]
+    opt_first_15m_high_broken_at = bf_cross["optFirst15mHighBrokenAt"]
     bf_entry_ready = bf_cross["entryReady"]
     bf_entry_at = bf_cross["entryTriggeredAt"]
     bf_entry_trigger = bf_cross["entryTrigger"]
@@ -5731,7 +6075,6 @@ def evaluate_bearish_futures_stock(
     change_pct = round(((live_spot - prev_close_val) / prev_close_val) * 100.0, 2) if prev_close_val else 0.0
     bf_move_150_ok = _passes_entry_move_150(change_pct, "bearish")
 
-    hv_val = float(setup.get("hvPct", 28.0)) / 100.0
     bf_plan = build_bearish_breakout_option_plan(
         pe_atm=pe_atm,
         first_15m_low=first_15m_low,
@@ -5741,6 +6084,7 @@ def evaluate_bearish_futures_stock(
         post_cross_spot_bars=bf_cross.get("postCrossSpotBars"),
         spot_close=live_spot,
         hv=hv_val,
+        opt_first_15m_high=opt_first_15m_high,
     )
 
     spot_sl_level = round(float(first_15m_high), 2) if first_15m_high is not None else float(setup["spotStopLoss"]["level"])
@@ -5763,12 +6107,16 @@ def evaluate_bearish_futures_stock(
         "first15mHigh": first_15m_high,
         "first15mLowBroken": first_15m_low_broken,
         "first15mLowBrokenAt": first_15m_low_broken_at,
+        "optFirst15mHigh": opt_first_15m_high,
+        "optFirst15mLow": opt_first_15m_low,
+        "optFirst15mHighBroken": opt_first_15m_high_broken,
+        "optFirst15mHighBrokenAt": opt_first_15m_high_broken_at,
         "first1hLow": first_15m_low,
         "first1hLowBroken": first_15m_low_broken,
         "first1hLowBrokenAt": first_15m_low_broken_at,
-        "optFirst1hHigh": None,
-        "optFirst1hHighBroken": False,
-        "optFirst1hHighBrokenAt": None,
+        "optFirst1hHigh": opt_first_15m_high,
+        "optFirst1hHighBroken": opt_first_15m_high_broken,
+        "optFirst1hHighBrokenAt": opt_first_15m_high_broken_at,
         "entryReady": bool(bf_entry_ready and bf_move_150_ok),
         "entryTrigger": bf_entry_trigger,
         "entryTriggeredAt": bf_entry_at,

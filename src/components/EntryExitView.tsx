@@ -335,11 +335,20 @@ export function EntryExitView({
       const high15 = r.first15mHigh ?? r.spotStopLoss?.level ?? null;
       const broken15 = Boolean(r.first15mLowBroken ?? r.first1hLowBroken);
       const broken15At = r.first15mLowBrokenAt ?? r.first1hLowBrokenAt ?? null;
-      const bfTriggerSrc = broken15
+      const optHigh15 = r.optFirst15mHigh ?? r.optFirst1hHigh ?? null;
+      const optBroken15 = Boolean(r.optFirst15mHighBroken ?? r.optFirst1hHighBroken);
+      const optBroken15At = r.optFirst15mHighBrokenAt ?? r.optFirst1hHighBrokenAt ?? null;
+      const both15Broken = broken15 && optBroken15;
+      const dualAt = both15Broken
+        ? [broken15At, optBroken15At].filter(Boolean).sort().pop() ?? null
+        : broken15At ?? optBroken15At ?? null;
+      const bfTriggerSrc = both15Broken
+        ? `Spot 15m Low < ₹${Number(low15 ?? 0).toFixed(2)} & Opt 15m High > ₹${Number(optHigh15 ?? 0).toFixed(2)}`
+        : broken15
         ? `Spot 15m Low < ₹${Number(low15 ?? 0).toFixed(2)}`
         : null;
       const move150Ok = r.spotMove150Passed ?? passesEntryMove150(r.changePct, 'bearish');
-      const bfReadyStrict = Boolean((broken15 || r.entryReady) && move150Ok);
+      const bfReadyStrict = Boolean(both15Broken && move150Ok);
       return {
         symbol: r.symbol,
         displaySymbol: r.displaySymbol,
@@ -355,18 +364,24 @@ export function EntryExitView({
         first15mHigh: high15,
         first15mLowBroken: broken15,
         first15mLowBrokenAt: broken15At,
+        optFirst15mHigh: optHigh15,
+        optFirst15mLow: r.optFirst15mLow ?? null,
+        optFirst15mHighBroken: optBroken15,
+        optFirst15mHighBrokenAt: optBroken15At,
         first1hLow: low15,
         first1hLowBroken: broken15,
         first1hLowBrokenAt: broken15At,
-        optFirst1hHigh: null,
-        optFirst1hHighBroken: false,
-        optFirst1hHighBrokenAt: null,
+        optFirst1hHigh: optHigh15,
+        optFirst1hHighBroken: optBroken15,
+        optFirst1hHighBrokenAt: optBroken15At,
         spotPlan: r.spotPlan ?? null,
         entryReady: bfReadyStrict,
-        entryTrigger: r.entryTrigger ?? (broken15 ? 'SPOT_15M_LOW' : null),
+        entryTrigger:
+          r.entryTrigger ??
+          (both15Broken ? 'BOTH_15M' : broken15 ? 'SPOT_15M_LOW' : optBroken15 ? 'OPT_15M_HIGH' : null),
         triggerSource: bfTriggerSrc,
-        vwapHitAt: r.entryTriggeredAt ?? broken15At,
-        vwapLastHitAt: r.entryTriggeredAt ?? broken15At,
+        vwapHitAt: r.entryTriggeredAt ?? dualAt,
+        vwapLastHitAt: r.entryTriggeredAt ?? dualAt,
         spotVwapHitAt: null,
         sessionDate: r.sessionDate ?? bearishFuturesData?.lastTradingDate ?? '',
         spotClose: r.lastPrice,
@@ -507,6 +522,8 @@ export function EntryExitView({
       (r) =>
         `${r.symbol}:${r.spotLowBrokenAt}:${(r.first15mLowBroken ?? r.first1hLowBroken) ? 1 : 0}:${
           r.first15mLowBrokenAt ?? r.first1hLowBrokenAt ?? ''
+        }:${(r.optFirst15mHighBroken ?? r.optFirst1hHighBroken) ? 1 : 0}:${
+          r.optFirst15mHighBrokenAt ?? r.optFirst1hHighBrokenAt ?? ''
         }`
     )
     .join(',');
@@ -593,9 +610,11 @@ export function EntryExitView({
             const formatCardReason = (a: StockEntryAlertCard) => {
               if (a.sourceScanner === 'bearish_futures') {
                 const low15 = Number(a.first15mLow ?? a.first1hLow ?? 0);
+                const optHigh15 = Number(a.optFirst15mHigh ?? a.optFirst1hHigh ?? 0);
                 const high15 = Number(a.first15mHigh ?? a.spotPlan?.slSpot ?? 0);
-                const cAt = a.first15mLowBrokenAt ?? a.first1hLowBrokenAt ?? 'Intraday';
-                return `Spot 1st 15m Low < ₹${low15.toFixed(2)} crossed ${cAt} IST · SL ₹${high15.toFixed(2)}`;
+                const cAt =
+                  a.vwapHitAt ?? a.first15mLowBrokenAt ?? a.optFirst15mHighBrokenAt ?? a.first1hLowBrokenAt ?? 'Intraday';
+                return `Spot 15m Low < ₹${low15.toFixed(2)} & Opt 15m High > ₹${optHigh15.toFixed(2)} (${cAt} IST) · SL ₹${high15.toFixed(2)}`;
               }
               const hitTime = a.vwapHitAt ?? 'Intraday';
               const srcName = a.triggerSource || 'Option VWAP';
@@ -772,6 +791,10 @@ export function EntryExitView({
           first15mHigh: bfBatchMatch.first15mHigh ?? null,
           first15mLowBroken: Boolean(bfBatchMatch.first15mLowBroken ?? bfBatchMatch.first1hLowBroken),
           first15mLowBrokenAt: bfBatchMatch.first15mLowBrokenAt ?? bfBatchMatch.first1hLowBrokenAt ?? null,
+          optFirst15mHigh: bfBatchMatch.optFirst15mHigh ?? bfBatchMatch.optFirst1hHigh ?? null,
+          optFirst15mLow: bfBatchMatch.optFirst15mLow ?? null,
+          optFirst15mHighBroken: Boolean(bfBatchMatch.optFirst15mHighBroken ?? bfBatchMatch.optFirst1hHighBroken),
+          optFirst15mHighBrokenAt: bfBatchMatch.optFirst15mHighBrokenAt ?? bfBatchMatch.optFirst1hHighBrokenAt ?? null,
         }
       : matchedInBf && selectedStrikeKey === 'pe_atm'
       ? {
@@ -784,6 +807,10 @@ export function EntryExitView({
           first15mHigh: matchedInBf.first15mHigh ?? matchedInBf.spotStopLoss?.level ?? null,
           first15mLowBroken: Boolean(matchedInBf.first15mLowBroken ?? matchedInBf.first1hLowBroken),
           first15mLowBrokenAt: matchedInBf.first15mLowBrokenAt ?? matchedInBf.first1hLowBrokenAt ?? null,
+          optFirst15mHigh: matchedInBf.optFirst15mHigh ?? matchedInBf.optFirst1hHigh ?? null,
+          optFirst15mLow: matchedInBf.optFirst15mLow ?? null,
+          optFirst15mHighBroken: Boolean(matchedInBf.optFirst15mHighBroken ?? matchedInBf.optFirst1hHighBroken),
+          optFirst15mHighBrokenAt: matchedInBf.optFirst15mHighBrokenAt ?? matchedInBf.optFirst1hHighBrokenAt ?? null,
         }
       : null
     : null;
@@ -975,6 +1002,34 @@ export function EntryExitView({
       spot15mBreakBar?.hhmm ??
       null;
 
+    const optBars15 =
+      activeOptChart.bars15m && activeOptChart.bars15m.length > 1
+        ? activeOptChart.bars15m
+        : [];
+    const optFirst15mHigh =
+      bfAuthoritativePlan?.optFirst15mHigh ??
+      activeOptChart.first15mCandle?.high ??
+      optBars15[0]?.high ??
+      matchedInBf?.optFirst15mHigh ??
+      matchedInBf?.optFirst1hHigh ??
+      null;
+    const opt15mBreakBar =
+      optFirst15mHigh !== null
+        ? optBars15.find((b, i) => i > 0 && b.hhmm >= '09:30' && b.high > optFirst15mHigh)
+        : undefined;
+    const opt15mBroken = Boolean(
+      bfAuthoritativePlan?.optFirst15mHighBroken ||
+        matchedInBf?.optFirst15mHighBroken ||
+        matchedInBf?.optFirst1hHighBroken ||
+        opt15mBreakBar
+    );
+    const opt15mBrokenAt =
+      bfAuthoritativePlan?.optFirst15mHighBrokenAt ??
+      matchedInBf?.optFirst15mHighBrokenAt ??
+      matchedInBf?.optFirst1hHighBrokenAt ??
+      opt15mBreakBar?.hhmm ??
+      null;
+
     const spotChgVal =
       intraday.spotChangePct ??
       intraday.changePct ??
@@ -985,7 +1040,7 @@ export function EntryExitView({
       intraday.spotMove150Passed ?? passesEntryMove150(spotChgVal, effectiveMode);
 
     const touchedNow = isActiveBfContext
-      ? spot15mBroken && move150Met
+      ? spot15mBroken && opt15mBroken && move150Met
       : Boolean(fnoBestHit) && move150Met;
     if (!touchedNow) {
       setVwapTouchAlertLabel(null);
@@ -1007,16 +1062,16 @@ export function EntryExitView({
       intraday.first15mCandle?.high ??
       spotBars15[0]?.high ??
       0;
-    const bfTriggerText = `Spot 1st 15m Low ₹${(spotFirst15mLow ?? 0).toFixed(2)} broken at ${
-      spot15mBrokenAt ?? 'Intraday'
-    } IST · 15m High SL ₹${spot15mHighVal.toFixed(2)}`;
+    const bfDualTime =
+      [spot15mBrokenAt, opt15mBrokenAt].filter(Boolean).sort().pop() ?? 'Intraday';
+    const bfTriggerText = `Spot 15m Low < ₹${(spotFirst15mLow ?? 0).toFixed(2)} (${spot15mBrokenAt ?? 'Intraday'}) & Opt 15m High > ₹${(optFirst15mHigh ?? 0).toFixed(2)} (${opt15mBrokenAt ?? 'Intraday'}) · SL ₹${spot15mHighVal.toFixed(2)}`;
     const sigSlotStr = intraday.signalSlot ?? activeSignalSlot;
     const label = isActiveBfContext
       ? `${intraday.displaySymbol} ${activeOptChart.contract}${activeExpiryBadge} READY (${bfTriggerText}) · 1:3 TSL Plan`
       : `${intraday.displaySymbol} ${activeOptChart.contract}${activeExpiryBadge} triggered ${fnoBestHit!.source} at ${fnoBestHit!.time} IST (post ${sigSlotStr} signal)${supInfo}`;
     setVwapTouchAlertLabel(label);
 
-    const bfHitTime = spot15mBrokenAt;
+    const bfHitTime = bfDualTime;
     const isFreshAlertWindow =
       effectiveMarketLive &&
       (isActiveBfContext
@@ -1060,10 +1115,10 @@ export function EntryExitView({
           : intraday.sector;
         onTriggerAlertPopup?.({
           title: isActiveBfContext
-            ? `${intraday.displaySymbol} Bearish 15m Entry Ready`
+            ? `${intraday.displaySymbol} Bearish 15m Dual Entry Ready`
             : `${intraday.displaySymbol} ${fnoBestHit?.source ?? 'VWAP / Pivot'} Hit`,
           sourceLabel: isActiveBfContext
-            ? 'Bearish Futures · 1st 15m Low Cross'
+            ? 'Bearish Futures · Spot 15m Low + Opt 15m High'
             : `F&O ${sigSlotStr} Signal -> ${intraday.nextWaitSlot ?? 'Next'}+ Entry`,
           detail: `${intraday.displaySymbol} ${activeOptChart.contract}${activeExpiryBadge} · Entry ₹${usedEntryPrice.toFixed(2)}`,
           rows: [
@@ -1075,7 +1130,7 @@ export function EntryExitView({
               entryPrice: `In ₹${usedEntryPrice.toFixed(2)}`,
               slPrice: `SL ₹${optionSlPremium.toFixed(2)}`,
               triggerText: isActiveBfContext
-                ? `Spot 1st 15m Low Broken (${spot15mBrokenAt ?? 'Intraday'} IST) · 15m High SL ₹${spot15mHighVal.toFixed(2)}`
+                ? `Spot 15m Low < ₹${(spotFirst15mLow ?? 0).toFixed(2)} & Opt 15m High > ₹${(optFirst15mHigh ?? 0).toFixed(2)} (${bfHitTime} IST)`
                 : `${fnoBestHit!.time} IST · ${fnoBestHit!.source}`,
               sectorLabel: popupSectorLabel,
             },
@@ -1200,21 +1255,38 @@ export function EntryExitView({
             refreshed.first1hLowBrokenAt ??
             bfMeta?.first15mLowBrokenAt ??
             null,
+          optFirst15mHigh:
+            refreshed.optFirst15mHigh ??
+            bfMeta?.optFirst15mHigh ??
+            refreshed.optFirst1hHigh ??
+            bfMeta?.optFirst1hHigh ??
+            null,
+          optFirst15mLow: refreshed.optFirst15mLow ?? bfMeta?.optFirst15mLow ?? null,
+          optFirst15mHighBroken: Boolean(
+            refreshed.optFirst15mHighBroken ??
+              refreshed.optFirst1hHighBroken ??
+              bfMeta?.optFirst15mHighBroken ??
+              bfMeta?.optFirst1hHighBroken
+          ),
+          optFirst15mHighBrokenAt:
+            refreshed.optFirst15mHighBrokenAt ??
+            refreshed.optFirst1hHighBrokenAt ??
+            bfMeta?.optFirst15mHighBrokenAt ??
+            bfMeta?.optFirst1hHighBrokenAt ??
+            null,
           spotPlan: refreshed.spotPlan ?? bfMeta?.spotPlan ?? card.spotPlan ?? null,
         };
       })
       .filter((card) =>
         Boolean(
-          (card.first15mLowBroken ||
-            card.first1hLowBroken ||
-            card.entryReady ||
-            card.touchedVwap) &&
+          (card.first15mLowBroken || card.first1hLowBroken) &&
+            (card.optFirst15mHighBroken || card.optFirst1hHighBroken) &&
             card.spotMove150Passed
         )
       )
       .sort((a, b) => {
-        const tA = a.vwapHitAt || a.first15mLowBrokenAt || a.first1hLowBrokenAt || '99:99';
-        const tB = b.vwapHitAt || b.first15mLowBrokenAt || b.first1hLowBrokenAt || '99:99';
+        const tA = a.vwapHitAt || a.first15mLowBrokenAt || a.optFirst15mHighBrokenAt || a.first1hLowBrokenAt || '99:99';
+        const tB = b.vwapHitAt || b.first15mLowBrokenAt || b.optFirst15mHighBrokenAt || b.first1hLowBrokenAt || '99:99';
         if (tA !== tB) return tA.localeCompare(tB);
         return a.displaySymbol.localeCompare(b.displaySymbol);
       });
@@ -1779,10 +1851,10 @@ export function EntryExitView({
           <div className="px-4 sm:px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Bearish Futures Qualified Queue · 1st 15m Cross ({bfTriggeredCards.length} Ready)
+                Bearish Futures Qualified Queue · Spot &amp; Opt 15m Cross ({bfTriggeredCards.length} Ready)
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                Stocks qualify strictly when Spot breaks below the 1st 15-min (09:15–09:30) Low AND is ≤ -1.50% down · SL = 1st 15m High · Targets 1:3 with TSL (T1→Entry, T2→T1, T3→2.5R)
+                Stocks qualify strictly when Spot breaks below the 1st 15-min Low AND ATM PE Option breaks above its 1st 15-min High AND stock is ≤ -1.50% down · SL = 1st 15m High · Targets 1:3 with TSL
               </p>
             </div>
             {onRunBearishFutures && (
@@ -1809,20 +1881,20 @@ export function EntryExitView({
                   Bearish Futures runs manually when you need it
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-                  Tap Scan Bearish Futures to monitor NSE Futures and qualify stocks once Spot breaks below the 1st 15-min (09:15–09:30) candle Low and drops ≤ -1.50%.
+                  Tap Scan Bearish Futures to monitor NSE Futures and qualify stocks once Spot breaks below its 1st 15m Low, ATM PE breaks above its 1st 15m High, and stock drops ≤ -1.50%.
                 </p>
               </div>
             ) : bearishFuturesLoading && !bearishFuturesData ? (
               <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                Scanning NSE Futures and checking exact post-09:30 Spot 1st 15m Low break timestamps...
+                Scanning NSE Futures and checking post-09:30 Spot 1st 15m Low &amp; ATM PE 1st 15m High break timestamps...
               </div>
             ) : visibleOptionCards.length === 0 ? (
               <div className="p-6 text-center space-y-1.5">
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  No Bearish Futures stocks have broken their 1st 15-min Low with ≤ -1.50% move yet.
+                  No Bearish Futures stocks have broken both Spot 1st 15m Low &amp; Option 1st 15m High with ≤ -1.50% move yet.
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                  {bfResults.length} stocks matched the Bearish Futures scanner and are waiting in the scanner until Spot breaks below the 1st 15m Low (09:15–09:30) and falls ≤ -1.50%.
+                  {bfResults.length} stocks matched the Bearish Futures scanner and are waiting until Spot breaks below 1st 15m Low, ATM PE breaks above 1st 15m High, and stock falls ≤ -1.50%.
                 </p>
               </div>
             ) : (
@@ -1838,12 +1910,14 @@ export function EntryExitView({
                       : '';
                   const low15 = Number(card.first15mLow ?? bfMeta?.first15mLow ?? card.first1hLow ?? 0);
                   const high15 = Number(card.first15mHigh ?? bfMeta?.first15mHigh ?? bfMeta?.spotStopLoss?.level ?? 0);
+                  const optHigh15 = Number(card.optFirst15mHigh ?? bfMeta?.optFirst15mHigh ?? card.optFirst1hHigh ?? 0);
                   const crossTime =
                     card.vwapHitAt ??
                     card.first15mLowBrokenAt ??
+                    card.optFirst15mHighBrokenAt ??
                     card.first1hLowBrokenAt ??
                     'Intraday';
-                  const crossTrigger = `Spot 15m Low < ₹${low15.toFixed(2)} · 15m High SL ₹${high15.toFixed(2)}`;
+                  const crossTrigger = `Spot < ₹${low15.toFixed(1)} · Opt > ₹${optHigh15.toFixed(1)} · SL ₹${high15.toFixed(1)}`;
 
                   const isCurrentCross = isBearishCrossCurrent(
                     crossTime,
@@ -2214,17 +2288,18 @@ export function EntryExitView({
               </div>
               <div className="text-[11px] font-mono tabular-nums mt-1">
                 {isActiveBfContext ? (
-                  (bfAuthoritativePlan?.first15mLowBroken || matchedInBf?.first15mLowBroken || matchedInBf?.first1hLowBroken) ? (
+                  (bfAuthoritativePlan?.first15mLowBroken || matchedInBf?.first15mLowBroken) &&
+                  (bfAuthoritativePlan?.optFirst15mHighBroken || matchedInBf?.optFirst15mHighBroken) ? (
                     <span className="font-semibold text-red-700 dark:text-red-400">
-                      Spot 1st 15m Low Crossed at {bfAuthoritativePlan?.first15mLowBrokenAt ?? matchedInBf?.first15mLowBrokenAt ?? matchedInBf?.first1hLowBrokenAt ?? 'Intraday'} IST
+                      Spot 15m Low ({bfAuthoritativePlan?.first15mLowBrokenAt ?? matchedInBf?.first15mLowBrokenAt ?? 'Intraday'}) &amp; Opt 15m High ({bfAuthoritativePlan?.optFirst15mHighBrokenAt ?? matchedInBf?.optFirst15mHighBrokenAt ?? 'Intraday'}) Crossed
                     </span>
                   ) : vwapTouchAlertLabel ? (
                     <span className="font-semibold text-red-700 dark:text-red-400">
-                      Spot 1st 15m Low Entry Ready
+                      Spot 15m Low &amp; Opt 15m High Entry Ready
                     </span>
                   ) : (
                     <span className="text-slate-500 dark:text-slate-400">
-                      Spot 1st 15m Low Held (Scanner Only)
+                      Waiting Spot 15m Low &amp; Opt 15m High Break
                     </span>
                   )
                 ) : (() => {
@@ -2386,6 +2461,36 @@ export function EntryExitView({
               matchedInBf?.first1hLowBrokenAt ??
               breakBar15?.hhmm ??
               null;
+
+            const optBars15 =
+              activeOptChart.bars15m && activeOptChart.bars15m.length > 1
+                ? activeOptChart.bars15m
+                : [];
+            const optHigh15 = Number(
+              bfAuthoritativePlan?.optFirst15mHigh ??
+                activeOptChart.first15mCandle?.high ??
+                optBars15[0]?.high ??
+                matchedInBf?.optFirst15mHigh ??
+                matchedInBf?.optFirst1hHigh ??
+                0
+            );
+            const optBreakBar15 =
+              optHigh15 > 0
+                ? optBars15.find((b, i) => i > 0 && b.hhmm >= '09:30' && b.high > optHigh15)
+                : undefined;
+            const optBroken15 = Boolean(
+              bfAuthoritativePlan?.optFirst15mHighBroken ||
+                matchedInBf?.optFirst15mHighBroken ||
+                matchedInBf?.optFirst1hHighBroken ||
+                optBreakBar15
+            );
+            const optBroken15At =
+              bfAuthoritativePlan?.optFirst15mHighBrokenAt ??
+              matchedInBf?.optFirst15mHighBrokenAt ??
+              matchedInBf?.optFirst1hHighBrokenAt ??
+              optBreakBar15?.hhmm ??
+              null;
+
             const spotSlHeld15 = slSpot15 > 0 ? !bfSpot15mPlan?.stoppedOut && intraday.spotClose <= slSpot15 : true;
             const spotChgVal =
               intraday.spotChangePct ??
@@ -2396,7 +2501,11 @@ export function EntryExitView({
               intraday.spotMove150Passed ?? passesEntryMove150(spotChgVal, 'bearish');
             const sectorConfirmed = Boolean(intraday.sectorConfirmation?.confirmed);
             const buyReadyNow = Boolean(
-              intraday.optionsAvailable !== false && broken15 && spotSlHeld15 && move150Met
+              intraday.optionsAvailable !== false &&
+                broken15 &&
+                optBroken15 &&
+                spotSlHeld15 &&
+                move150Met
             );
 
             const waitReasons: string[] = [];
@@ -2405,6 +2514,9 @@ export function EntryExitView({
             } else {
               if (!broken15) {
                 waitReasons.push(`Spot has not broken below 1st 15m Low (₹${entrySpot15.toFixed(2)}) post-09:30 yet`);
+              }
+              if (!optBroken15) {
+                waitReasons.push(`ATM PE Option has not broken above 1st 15m High (₹${optHigh15.toFixed(2)}) post-09:30 yet`);
               }
               if (!move150Met) {
                 const curChgText =
@@ -2432,7 +2544,7 @@ export function EntryExitView({
                       <Clock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
                     )}
                     <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100">
-                      Bearish Futures 15m Breakout Conditions · {intraday.displaySymbol} {activeOptChart.contract}
+                      Bearish Futures 15m Dual Breakout Conditions · {intraday.displaySymbol} {activeOptChart.contract}
                     </h3>
                   </div>
                   <span
@@ -2441,19 +2553,23 @@ export function EntryExitView({
                     }`}
                   >
                     {buyReadyNow
-                      ? '1ST 15M LOW BROKEN · ENTRY READY'
+                      ? 'SPOT + OPT 15M BROKEN · ENTRY READY'
                       : !move150Met
                       ? 'NEEDS ≤ -1.50% MOVE'
-                      : 'WAIT FOR 1ST 15M LOW BREAK'}
+                      : !broken15 && !optBroken15
+                      ? 'WAIT FOR SPOT & OPT 15M BREAK'
+                      : !optBroken15
+                      ? 'WAIT FOR OPT 15M HIGH BREAK'
+                      : 'WAIT FOR SPOT 15M LOW BREAK'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800 text-xs">
                   {/* 1. Spot 1st 15m Low Break */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        1. 1st 15m Low Break
+                        1. Spot 15m Low
                       </span>
                       <span
                         className={`font-mono font-bold text-[11px] ${
@@ -2464,23 +2580,50 @@ export function EntryExitView({
                       </span>
                     </div>
                     <div className="text-base font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                      Spot ₹{intraday.spotClose.toFixed(2)}{' '}
+                      ₹{intraday.spotClose.toFixed(1)}{' '}
                       <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">
-                        &lt; ₹{entrySpot15.toFixed(2)}
+                        &lt; ₹{entrySpot15.toFixed(1)}
                       </span>
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
                       {broken15
-                        ? `Crossed ${broken15At ?? 'Intraday'} IST (post 09:30)`
-                        : '09:15–09:30 Low not broken yet'}
+                        ? `Crossed ${broken15At ?? 'Intraday'} IST`
+                        : '09:15 Spot Low intact'}
                     </div>
                   </div>
 
-                  {/* 2. 1st 15m Candle High SL */}
+                  {/* 2. Option 1st 15m High Break */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        2. 1st 15m High SL
+                        2. Opt 15m High
+                      </span>
+                      <span
+                        className={`font-mono font-bold text-[11px] ${
+                          optBroken15 ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {optBroken15 ? 'MET' : 'WAIT'}
+                      </span>
+                    </div>
+                    <div className="text-base font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                      ₹{activeOptChart.currentPremium.toFixed(1)}{' '}
+                      <span className="text-xs font-semibold text-blue-700 dark:text-blue-400">
+                        &gt; ₹{optHigh15.toFixed(1)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                      {optBroken15
+                        ? `Crossed ${optBroken15At ?? 'Intraday'} IST`
+                        : '09:15 Opt High intact'}
+                    </div>
+                  </div>
+
+                  {/* 3. 1st 15m Candle High SL */}
+                  <div className="p-3.5 sm:p-4 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        3. 1st 15m High SL
                       </span>
                       <span
                         className={`font-mono font-bold text-[11px] ${
@@ -2491,18 +2634,18 @@ export function EntryExitView({
                       </span>
                     </div>
                     <div className="text-base font-mono tabular-nums font-bold text-red-700 dark:text-red-400">
-                      Spot SL ₹{slSpot15.toFixed(2)}
+                      Spot ₹{slSpot15.toFixed(2)}
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      Mapped Opt SL ₹{optionSlPremium.toFixed(2)} · Risk ₹{(bfSpot15mPlan?.riskPerUnit ?? 0).toFixed(2)}
+                      Opt SL ₹{optionSlPremium.toFixed(1)} · Risk ₹{(bfSpot15mPlan?.riskPerUnit ?? 0).toFixed(1)}
                     </div>
                   </div>
 
-                  {/* 3. 1:3 Target & TSL Stage */}
+                  {/* 4. 1:3 Target & TSL Stage */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        3. 1:3 Targets &amp; TSL
+                        4. 1:3 Targets &amp; TSL
                       </span>
                       <span className="font-mono font-bold text-[11px] text-purple-700 dark:text-purple-400">
                         STAGE {bfSpot15mPlan?.activeTsl?.stage ?? 0}
@@ -2512,15 +2655,15 @@ export function EntryExitView({
                       T3 ₹{(bfSpot15mPlan?.t3Spot ?? 0).toFixed(2)}
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      T1 ₹{(bfSpot15mPlan?.t1Spot ?? 0).toFixed(1)} · T2 ₹{(bfSpot15mPlan?.t2Spot ?? 0).toFixed(1)} · TSL {bfSpot15mPlan?.activeTsl?.label ?? '15m High'}
+                      T1 ₹{(bfSpot15mPlan?.t1Spot ?? 0).toFixed(1)} · T2 ₹{(bfSpot15mPlan?.t2Spot ?? 0).toFixed(1)}
                     </div>
                   </div>
 
-                  {/* 4. Stock <= -1.50% Move */}
+                  {/* 5. Stock <= -1.50% Move */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        4. Stock Move ≤ -1.50%
+                        5. Move ≤ -1.50%
                       </span>
                       <span
                         className={`font-mono font-bold text-[11px] ${
@@ -2544,11 +2687,11 @@ export function EntryExitView({
                     </div>
                   </div>
 
-                  {/* 5. Top 3 Loser Sector */}
+                  {/* 6. Top 3 Loser Sector */}
                   <div className="p-3.5 sm:p-4 space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        5. Top 3 Sector
+                        6. Top 3 Sector
                       </span>
                       <span
                         className={`font-mono font-bold text-[11px] ${
@@ -2926,60 +3069,84 @@ export function EntryExitView({
                 chartType === 'both' ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'
               }`}
             >
-              {(chartType === 'both' || chartType === 'option') && activeOptChart && (
-                <IntradayVwapChart
-                  title={`${intraday.displaySymbol} ${activeOptChart.contract}${activeOptChart.expiryLabel ? ` (${activeOptChart.expiryLabel})` : ''} · 1H Option Chart (${intraday.sessionDate})`}
-                  subtitle={
-                    isActiveBfContext
-                      ? 'Targets 1:1 / 1:2 / 1:3 (Green) · BF Entry (Blue) · TSL (Purple) · 15m High Mapped SL (Red)'
-                      : 'Green VWAP = ≥+45° · Opt Entry/VWAP (Blue) · 3 Targets (Green) · TSL (Purple) · 09:15 Low SL (Red)'
-                  }
-                  bars={activeOptChart.bars}
-                  optionMode
-                  markers={[
-                    ...optionTargets.map((t) => ({
-                      label: `T${t.step} (${t.label})`,
-                      price: t.price,
-                      color: '#16A34A',
-                      dashed: true,
-                    })),
-                    ...(activeOptionTsl
-                      ? [
-                          {
-                            label: `TSL (S${activeOptionTsl.stage})`,
-                            price: activeOptionTsl.price,
-                            color: '#7C3AED',
-                            dashed: false,
-                          },
-                        ]
-                      : []),
-                    {
-                      label: isActiveBfContext ? 'BF 15m Entry' : 'Opt Entry',
-                      price: optionEntryPremium,
-                      color: '#2563EB',
-                      dashed: false,
-                    },
-                    ...(!isActiveBfContext &&
-                    activeOptChart.supportPivot &&
-                    activeOptChart.supportPivot.price !== activeOptChart.firstCandleLow
-                      ? [
-                          {
-                            label: `Fib ${activeOptChart.supportPivot.label}`,
-                            price: activeOptChart.supportPivot.price,
-                            color: '#0284C7',
-                            dashed: true,
-                          },
-                        ]
-                      : []),
-                    {
-                      label: isActiveBfContext ? '15m High SL' : '09:15 SL',
-                      price: activeOptionFirstLowSl ?? activeOptChart.firstCandleLow,
-                      color: '#DC2626',
-                      dashed: true,
-                    },
-                  ]}
-                />
-              )}
+              {(chartType === 'both' || chartType === 'option') && activeOptChart && (() => {
+                const useOpt15m =
+                  isActiveBfContext &&
+                  Boolean(activeOptChart.bars15m && activeOptChart.bars15m.length >= 2);
+                const opt15mHighMarker =
+                  bfAuthoritativePlan?.optFirst15mHigh ??
+                  activeOptChart.first15mCandle?.high ??
+                  activeOptChart.bars15m?.[0]?.high ??
+                  matchedInBf?.optFirst15mHigh ??
+                  null;
+                return (
+                  <IntradayVwapChart
+                    title={`${intraday.displaySymbol} ${activeOptChart.contract}${activeOptChart.expiryLabel ? ` (${activeOptChart.expiryLabel})` : ''} · ${useOpt15m ? '15-Min' : '1H'} Option Chart (${intraday.sessionDate})`}
+                    subtitle={
+                      isActiveBfContext
+                        ? 'Highlighted: 09:15 15m · Opt 15m High Break (Cyan) · BF Entry (Blue) · Targets 1:1 / 1:2 / 1:3 (Green) · TSL (Purple) · Mapped SL (Red)'
+                        : 'Green VWAP = ≥+45° · Opt Entry/VWAP (Blue) · 3 Targets (Green) · TSL (Purple) · 09:15 Low SL (Red)'
+                    }
+                    bars={useOpt15m && activeOptChart.bars15m ? activeOptChart.bars15m : activeOptChart.bars}
+                    optionMode
+                    highlightHhmm={useOpt15m ? '09:15' : '10:15'}
+                    highlightLabel={useOpt15m ? '09:15 15m' : '10:15 1H'}
+                    timeframeLabel={useOpt15m ? '15-Min' : '1-Hour'}
+                    markers={[
+                      ...optionTargets.map((t) => ({
+                        label: `T${t.step} (${t.label})`,
+                        price: t.price,
+                        color: '#16A34A',
+                        dashed: true,
+                      })),
+                      ...(activeOptionTsl
+                        ? [
+                            {
+                              label: `TSL (S${activeOptionTsl.stage})`,
+                              price: activeOptionTsl.price,
+                              color: '#7C3AED',
+                              dashed: false,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: isActiveBfContext ? 'BF 15m Entry' : 'Opt Entry',
+                        price: optionEntryPremium,
+                        color: '#2563EB',
+                        dashed: false,
+                      },
+                      ...(isActiveBfContext && opt15mHighMarker
+                        ? [
+                            {
+                              label: 'Opt 15m High',
+                              price: opt15mHighMarker,
+                              color: '#0284C7',
+                              dashed: true,
+                            },
+                          ]
+                        : []),
+                      ...(!isActiveBfContext &&
+                      activeOptChart.supportPivot &&
+                      activeOptChart.supportPivot.price !== activeOptChart.firstCandleLow
+                        ? [
+                            {
+                              label: `Fib ${activeOptChart.supportPivot.label}`,
+                              price: activeOptChart.supportPivot.price,
+                              color: '#0284C7',
+                              dashed: true,
+                            },
+                          ]
+                        : []),
+                      {
+                        label: isActiveBfContext ? '15m High SL' : '09:15 SL',
+                        price: activeOptionFirstLowSl ?? activeOptChart.firstCandleLow,
+                        color: '#DC2626',
+                        dashed: true,
+                      },
+                    ]}
+                  />
+                );
+              })()}
 
               {(chartType === 'both' || chartType === 'spot') && (
                 <IntradayVwapChart
@@ -3175,6 +3342,16 @@ export function EntryExitView({
                         >
                           {(bfAuthoritativePlan?.first15mLowBroken ?? matchedInBf?.first15mLowBroken ?? matchedInBf?.first1hLowBroken) ? '✓' : '·'} Spot 15m Low &lt;₹
                           {(bfSpot15mPlan?.entrySpot ?? intraday.first15mCandle?.low ?? 0).toFixed(1)}
+                        </span>
+                        <span
+                          className={
+                            (bfAuthoritativePlan?.optFirst15mHighBroken ?? matchedInBf?.optFirst15mHighBroken ?? matchedInBf?.optFirst1hHighBroken)
+                              ? 'text-red-700 dark:text-red-400 font-semibold'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }
+                        >
+                          {(bfAuthoritativePlan?.optFirst15mHighBroken ?? matchedInBf?.optFirst15mHighBroken ?? matchedInBf?.optFirst1hHighBroken) ? '✓' : '·'} Opt 15m High &gt;₹
+                          {(bfAuthoritativePlan?.optFirst15mHigh ?? activeOptChart?.first15mCandle?.high ?? matchedInBf?.optFirst15mHigh ?? 0).toFixed(1)}
                         </span>
                         <span
                           className={

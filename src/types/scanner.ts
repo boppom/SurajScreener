@@ -239,6 +239,14 @@ export interface OptionContractChart {
   slIntact?: boolean;
   optionBuyReady?: boolean;
   bars: IntradayBar[];
+  bars15m?: IntradayBar[];
+  first15mCandle?: {
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  } | null;
 }
 
 export interface IntradaySetupResponse {
@@ -455,6 +463,10 @@ export interface StockEntryAlertCard {
   first15mHigh?: number | null;
   first15mLowBroken?: boolean;
   first15mLowBrokenAt?: string | null;
+  optFirst15mHigh?: number | null;
+  optFirst15mLow?: number | null;
+  optFirst15mHighBroken?: boolean;
+  optFirst15mHighBrokenAt?: string | null;
   first1hLow?: number | null;
   first1hLowBroken?: boolean;
   first1hLowBrokenAt?: string | null;
@@ -462,7 +474,7 @@ export interface StockEntryAlertCard {
   optFirst1hHighBroken?: boolean;
   optFirst1hHighBrokenAt?: string | null;
   entryReady?: boolean;
-  entryTrigger?: 'BOTH' | 'SPOT_15M_LOW' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  entryTrigger?: 'BOTH_15M' | 'SPOT_15M_LOW' | 'OPT_15M_HIGH' | 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
   spotPlan?: BearishFuturesSpotPlan | null;
   signalSlot?: string;
   matchedSlots?: string[];
@@ -724,6 +736,10 @@ export interface BearishFuturesMatch {
   first15mHigh?: number | null;
   first15mLowBroken?: boolean;
   first15mLowBrokenAt?: string | null;
+  optFirst15mHigh?: number | null;
+  optFirst15mLow?: number | null;
+  optFirst15mHighBroken?: boolean;
+  optFirst15mHighBrokenAt?: string | null;
   first1hLow: number;
   first1hLowBroken: boolean;
   first1hLowBrokenAt: string | null;
@@ -731,7 +747,7 @@ export interface BearishFuturesMatch {
   optFirst1hHighBroken?: boolean;
   optFirst1hHighBrokenAt?: string | null;
   entryReady?: boolean;
-  entryTrigger?: 'BOTH' | 'SPOT_15M_LOW' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
+  entryTrigger?: 'BOTH_15M' | 'SPOT_15M_LOW' | 'OPT_15M_HIGH' | 'BOTH' | 'SPOT_1H_LOW' | 'OPT_1H_HIGH' | null;
   entryTriggeredAt?: string | null;
   spotCloseBelowPrevLow: boolean;
   spotVwap?: number;

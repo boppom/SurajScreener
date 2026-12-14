@@ -513,14 +513,17 @@ export default function App() {
       const ready = bfPayload.results
         .filter((r) =>
           Boolean(
-            (r.first15mLowBroken ?? r.first1hLowBroken ?? r.entryReady) &&
+            (r.first15mLowBroken ?? r.first1hLowBroken) &&
+              Boolean(r.optFirst15mHighBroken) &&
               r.changePct <= -1.5 &&
               r.spotMove150Passed !== false
           )
         )
         .filter((r) => {
           const crossTime =
-            r.entryTriggeredAt || r.first15mLowBrokenAt || r.first1hLowBrokenAt;
+            r.entryTriggeredAt ||
+            [r.first15mLowBrokenAt, r.optFirst15mHighBrokenAt].filter(Boolean).sort().pop() ||
+            r.first1hLowBrokenAt;
           return isBearishCrossCurrent(
             crossTime,
             r.sessionDate || sessionDay,
@@ -542,16 +545,18 @@ export default function App() {
 
       const formatReason = (r: BearishFuturesResponse['results'][number]) => {
         const low15 = Number(r.first15mLow ?? r.first1hLow ?? 0);
+        const optHigh15 = Number(r.optFirst15mHigh ?? r.optFirst1hHigh ?? 0);
         const high15 = Number(r.first15mHigh ?? r.spotStopLoss?.level ?? 0);
-        const crossAt = r.first15mLowBrokenAt ?? r.first1hLowBrokenAt ?? 'Intraday';
-        return `Spot 1st 15m Low < ₹${low15.toFixed(2)} crossed ${crossAt} IST · 15m High SL ₹${high15.toFixed(2)}`;
+        const crossAt =
+          r.entryTriggeredAt ?? r.first15mLowBrokenAt ?? r.optFirst15mHighBrokenAt ?? 'Intraday';
+        return `Spot 15m Low < ₹${low15.toFixed(2)} & Opt 15m High > ₹${optHigh15.toFixed(2)} (${crossAt} IST) · 15m High SL ₹${high15.toFixed(2)}`;
       };
 
       // Group alerts by exact cross timestamp so alerts follow each time cross chronologically, not lumped together
       const groupsByTime = new Map<string, BearishFuturesResponse['results'][number][]>();
       for (const r of unseen) {
         const crossTime =
-          r.entryTriggeredAt || r.first15mLowBrokenAt || r.first1hLowBrokenAt || 'Intraday';
+          r.entryTriggeredAt || r.first15mLowBrokenAt || r.optFirst15mHighBrokenAt || r.first1hLowBrokenAt || 'Intraday';
         const list = groupsByTime.get(crossTime) ?? [];
         list.push(r);
         groupsByTime.set(crossTime, list);
@@ -590,9 +595,9 @@ export default function App() {
         pushAlertPopup({
           title:
             itemsAtTime.length === 1
-              ? `${first.displaySymbol} Bearish 15m Cross · ${crossTime} IST`
-              : `${itemsAtTime.length} Stocks Crossed 15m Low at ${crossTime} IST`,
-          sourceLabel: 'Bearish Futures · 1st 15m Low Cross',
+              ? `${first.displaySymbol} Bearish 15m Dual Cross · ${crossTime} IST`
+              : `${itemsAtTime.length} Stocks Met Spot + Opt 15m Break at ${crossTime} IST`,
+          sourceLabel: 'Bearish Futures · Spot 15m Low + Opt 15m High',
           detail: summary,
           rows,
           extraCount: Math.max(0, itemsAtTime.length - 3),
@@ -967,7 +972,15 @@ export default function App() {
             const moveOk = a.spotMove150Passed ?? nextChgPct <= -1.5;
             const broken15 = Boolean(a.first15mLowBroken ?? a.first1hLowBroken);
             const broken15At = a.first15mLowBrokenAt ?? a.first1hLowBrokenAt ?? r.first15mLowBrokenAt ?? r.first1hLowBrokenAt;
-            const entryReady = Boolean((broken15 || a.entryReady) && moveOk);
+            const optHigh15 = a.optFirst15mHigh ?? r.optFirst15mHigh ?? a.optFirst1hHigh ?? r.optFirst1hHigh ?? null;
+            const optBroken15 = Boolean(a.optFirst15mHighBroken ?? a.optFirst1hHighBroken);
+            const optBroken15At =
+              a.optFirst15mHighBrokenAt ??
+              a.optFirst1hHighBrokenAt ??
+              r.optFirst15mHighBrokenAt ??
+              r.optFirst1hHighBrokenAt ??
+              null;
+            const entryReady = Boolean(broken15 && optBroken15 && moveOk);
             const high15 = a.first15mHigh ?? r.first15mHigh ?? r.spotStopLoss?.level;
             return {
               ...r,
@@ -978,14 +991,19 @@ export default function App() {
               first15mHigh: high15,
               first15mLowBroken: broken15,
               first15mLowBrokenAt: broken15At,
+              optFirst15mHigh: optHigh15,
+              optFirst15mLow: a.optFirst15mLow ?? r.optFirst15mLow ?? null,
+              optFirst15mHighBroken: optBroken15,
+              optFirst15mHighBrokenAt: optBroken15At,
               first1hLowBroken: broken15,
               first1hLowBrokenAt: broken15At,
-              optFirst1hHighBroken: false,
-              optFirst1hHighBrokenAt: null,
+              optFirst1hHigh: optHigh15,
+              optFirst1hHighBroken: optBroken15,
+              optFirst1hHighBrokenAt: optBroken15At,
               spotPlan: a.spotPlan ?? r.spotPlan,
               entryReady,
-              entryTrigger: a.entryTrigger ?? (broken15 ? 'SPOT_15M_LOW' : r.entryTrigger),
-              entryTriggeredAt: a.vwapHitAt ?? broken15At ?? r.entryTriggeredAt,
+              entryTrigger: a.entryTrigger ?? (entryReady ? 'BOTH_15M' : r.entryTrigger),
+              entryTriggeredAt: a.vwapHitAt ?? (entryReady ? ([broken15At, optBroken15At].filter(Boolean).sort().pop() || null) : null) ?? r.entryTriggeredAt,
             };
           });
           const updated = {

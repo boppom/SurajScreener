@@ -52,8 +52,9 @@ function formatVolume(vol: number): string {
 
 function isBfEntryReady(stock: BearishFuturesMatch): boolean {
   const moveOk = stock.spotMove150Passed ?? stock.changePct <= -1.5;
-  const crossed = Boolean(stock.first15mLowBroken ?? stock.first1hLowBroken ?? stock.entryReady);
-  return crossed && moveOk;
+  const spotBroken = Boolean(stock.first15mLowBroken ?? stock.first1hLowBroken);
+  const optBroken = Boolean(stock.optFirst15mHighBroken ?? stock.optFirst1hHighBroken);
+  return spotBroken && optBroken && moveOk;
 }
 
 function formatBfTriggerBadge(
@@ -62,13 +63,18 @@ function formatBfTriggerBadge(
   marketStatus?: 'LIVE' | 'CLOSED'
 ): string {
   const spotOk = Boolean(stock.first15mLowBroken ?? stock.first1hLowBroken);
+  const optOk = Boolean(stock.optFirst15mHighBroken ?? stock.optFirst1hHighBroken);
   const low15 = Number(stock.first15mLow ?? stock.first1hLow ?? 0);
   const high15 = Number(stock.first15mHigh ?? stock.spotStopLoss?.level ?? 0);
+  const optHigh15 = Number(stock.optFirst15mHigh ?? stock.optFirst1hHigh ?? 0);
   const moveOk = stock.spotMove150Passed ?? stock.changePct <= -1.5;
   const crossTime =
-    stock.entryTriggeredAt ?? stock.first15mLowBrokenAt ?? stock.first1hLowBrokenAt;
-  if (spotOk && !moveOk) {
-    return `Crossed ${crossTime ?? '—'} IST · Waiting ≤ -1.50% (Now ${stock.changePct.toFixed(2)}%)`;
+    stock.entryTriggeredAt ??
+    stock.first15mLowBrokenAt ??
+    stock.optFirst15mHighBrokenAt ??
+    stock.first1hLowBrokenAt;
+  if (spotOk && optOk && !moveOk) {
+    return `Spot & Opt 15m Broken · Waiting ≤ -1.50% (Now ${stock.changePct.toFixed(2)}%)`;
   }
   const isCur = isBearishCrossCurrent(
     crossTime,
@@ -77,10 +83,16 @@ function formatBfTriggerBadge(
     60
   );
   const tag = isCur ? 'Current' : 'Earlier (>1h · No Alert)';
-  if (spotOk) {
-    return `${tag} · ${crossTime ?? '—'} IST · Spot 15m Low < ₹${low15.toFixed(2)} · 15m High SL ₹${high15.toFixed(2)}`;
+  if (spotOk && optOk) {
+    return `${tag} · ${crossTime ?? '—'} IST · Spot < ₹${low15.toFixed(2)} & Opt > ₹${optHigh15.toFixed(2)} · SL ₹${high15.toFixed(2)}`;
   }
-  return `Waiting 15m Cross · Spot 15m Low ₹${low15.toFixed(2)} · 15m High SL ₹${high15.toFixed(2)}`;
+  if (spotOk && !optOk) {
+    return `Spot 15m Low Broken · Wait Opt 15m High > ₹${optHigh15.toFixed(2)}`;
+  }
+  if (!spotOk && optOk) {
+    return `Opt 15m High Broken · Wait Spot 15m Low < ₹${low15.toFixed(2)}`;
+  }
+  return `Waiting 15m Break · Spot < ₹${low15.toFixed(2)} & Opt > ₹${optHigh15.toFixed(2)}`;
 }
 
 export function BearishFuturesView({
@@ -219,6 +231,8 @@ export function BearishFuturesView({
       'Broken At',
       '1st 15m (09:15) Low',
       '1st 15m (09:15) High SL',
+      'Opt 1st 15m High',
+      'Opt 15m High Broken',
       'Entry Trigger Alert',
       'Daily EMA 4',
       'Daily EMA 7',
@@ -251,6 +265,8 @@ export function BearishFuturesView({
       r.spotLowBrokenAt,
       (r.first15mLow ?? r.first1hLow)?.toFixed(2) ?? '',
       (r.first15mHigh ?? r.spotStopLoss?.level)?.toFixed(2) ?? '',
+      (r.optFirst15mHigh ?? r.optFirst1hHigh)?.toFixed(2) ?? '',
+      r.optFirst15mHighBroken ? `YES (${r.optFirst15mHighBrokenAt ?? ''})` : 'NO',
       isBfEntryReady(r) ? formatBfTriggerBadge(r, data?.lastTradingDate, data?.marketStatus) : 'Scanner Only',
       r.dailyEma4.toFixed(2),
       r.dailyEma7.toFixed(2),
@@ -298,7 +314,7 @@ export function BearishFuturesView({
 
         <div className="p-5 space-y-5">
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Scans NSE Futures for EMA(4) &lt; EMA(7) bearish alignment and triggers Entry &amp; Exit strictly when Spot breaks below the 1st 15-min (09:15–09:30) Low (with &le; -1.50% move). SL is 1st 15-min High with 1:3 Targets &amp; TSL.
+            Scans NSE Futures for EMA(4) &lt; EMA(7) bearish alignment and triggers Entry &amp; Exit strictly when Spot breaks below the 1st 15-min Low AND ATM PE Option breaks above its 1st 15-min High (with &le; -1.50% move). SL is Spot 1st 15-min High with 1:3 Targets &amp; TSL.
           </p>
 
           <div>
@@ -469,7 +485,7 @@ export function BearishFuturesView({
                   Bearish Futures Scanner (Manual Run)
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                  Click Scan Bearish Futures to list matching NSE Futures stocks. Only stocks that break below their 1st 15-minute (09:15–09:30) low (with &le; -1.50% move) move to Entry &amp; Exit with 1st 15m High SL and 1:3 TSL targets.
+                  Click Scan Bearish Futures to list matching NSE Futures stocks. Only stocks where Spot breaks below the 1st 15-min Low AND ATM PE Option breaks above its 1st 15-min High (with &le; -1.50% move) move to Entry &amp; Exit with 1st 15m High SL and 1:3 TSL targets.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2.5">
@@ -528,7 +544,7 @@ export function BearishFuturesView({
                   {data.matchedCount}
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                  <span className="font-semibold text-red-700 dark:text-red-400">{first1hAlertCount}</span> Ready Entries (1st 15m Low Cross) ·{' '}
+                  <span className="font-semibold text-red-700 dark:text-red-400">{first1hAlertCount}</span> Ready Entries (Spot &amp; Opt 15m Cross) ·{' '}
                   {confirmedCount} in Top 3 Loser Sectors
                 </div>
               </div>
@@ -631,7 +647,7 @@ export function BearishFuturesView({
                     </div>
                     <p className="text-xs text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
                       {onlyFirst1hAlerts && data.matchedCount > 0
-                        ? `${data.matchedCount} futures stock${data.matchedCount > 1 ? 's' : ''} passed the 6 bearish filters, but none have broken Spot 1st 15m (09:15–09:30) Low with ≤ -1.50% move yet.`
+                        ? `${data.matchedCount} futures stock${data.matchedCount > 1 ? 's' : ''} passed the 6 bearish filters, but none have broken both Spot 1st 15m Low AND ATM PE 1st 15m High with ≤ -1.50% move yet.`
                         : onlySectorConfirmed || onlyFirst1hAlerts
                         ? 'Try clearing the Sector or Ready-to-Enter filters to view all scanner matches.'
                         : 'Try lowering the Daily Volume floor or switching back to All NSE Futures Stocks.'}
@@ -816,9 +832,13 @@ export function BearishFuturesView({
                                 {(() => {
                                   const low15 = Number(stock.first15mLow ?? stock.first1hLow ?? 0);
                                   const high15 = Number(stock.first15mHigh ?? stock.spotStopLoss?.level ?? 0);
+                                  const optHigh15 = Number(stock.optFirst15mHigh ?? stock.optFirst1hHigh ?? 0);
+                                  const spotOk = Boolean(stock.first15mLowBroken ?? stock.first1hLowBroken);
+                                  const optOk = Boolean(stock.optFirst15mHighBroken ?? stock.optFirst1hHighBroken);
                                   const cTime =
                                     stock.entryTriggeredAt ??
                                     stock.first15mLowBrokenAt ??
+                                    stock.optFirst15mHighBrokenAt ??
                                     stock.first1hLowBrokenAt;
                                   if (ready) {
                                     const isCur = isBearishCrossCurrent(
@@ -833,7 +853,7 @@ export function BearishFuturesView({
                                           {isCur ? 'Current Alert' : 'Earlier (>1h)'} · {cTime ?? 'Intraday'} IST
                                         </div>
                                         <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                                          15m Low &lt; ₹{low15.toFixed(2)} · SL ₹{high15.toFixed(2)}
+                                          Spot &lt; ₹{low15.toFixed(1)} · Opt &gt; ₹{optHigh15.toFixed(1)} · SL ₹{high15.toFixed(1)}
                                         </div>
                                       </div>
                                     );
@@ -841,12 +861,16 @@ export function BearishFuturesView({
                                   return (
                                     <div>
                                       <div className="font-medium text-slate-600 dark:text-slate-400">
-                                        {Boolean(stock.first15mLowBroken ?? stock.first1hLowBroken)
+                                        {spotOk && optOk
                                           ? 'Waiting ≤ -1.50% Move'
-                                          : 'Waiting 15m Cross'}
+                                          : spotOk && !optOk
+                                          ? 'Waiting Opt 15m High'
+                                          : !spotOk && optOk
+                                          ? 'Waiting Spot 15m Low'
+                                          : 'Waiting 15m Break'}
                                       </div>
                                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                        15m Low ₹{low15.toFixed(2)} · SL ₹{high15.toFixed(2)}
+                                        {spotOk ? '✓' : '·'} Spot &lt;₹{low15.toFixed(1)} · {optOk ? '✓' : '·'} Opt &gt;₹{optHigh15.toFixed(1)}
                                       </div>
                                     </div>
                                   );
