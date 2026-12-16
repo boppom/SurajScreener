@@ -98,13 +98,13 @@ export function IntradayVwapChart({
 
   return (
     <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
+      <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">{title}</h3>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{subtitle}</p>
+          <h3 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">{title}</h3>
+          <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">{subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums">
+        <div className="flex flex-wrap items-center gap-x-3 sm:gap-x-4 gap-y-1 text-[11px] sm:text-xs font-mono tabular-nums">
           <span className="text-slate-900 dark:text-slate-100">
             C: <span className="font-semibold">₹{activeBar.close.toFixed(2)}</span>
           </span>
@@ -132,8 +132,8 @@ export function IntradayVwapChart({
         </div>
       </div>
 
-      <div className="px-3 sm:px-5 pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
+      <div className="px-2.5 sm:px-5 pb-3.5 sm:pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 py-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-400">
           <span>
             {hoverIdx !== null ? `Candle ${activeBar.hhmm}` : `Latest ${activeBar.hhmm}`}
             {' · '}O ₹{activeBar.open.toFixed(2)}
@@ -141,15 +141,15 @@ export function IntradayVwapChart({
             {' · '}L ₹{activeBar.low.toFixed(2)}
             {' · '}C ₹{activeBar.close.toFixed(2)}
           </span>
-          <span className="text-slate-400 dark:text-slate-500 font-sans">
-            Tap or hover candle · Bright green VWAP = {isBearishSpot && !optionMode ? '≤ -45°' : '≥ +45°'} angle
+          <span className="text-slate-400 dark:text-slate-500 font-sans text-[10px] sm:text-[11px]">
+            Tap candle · Green VWAP = {isBearishSpot && !optionMode ? '≤ -45°' : '≥ +45°'}
           </span>
         </div>
 
-        <div className="w-full overflow-x-auto -mx-1 px-1">
+        <div className="w-full overflow-x-auto -mx-0.5 px-0.5">
           <svg
             viewBox={`0 0 ${width} ${height}`}
-            className="w-full min-w-[580px] h-auto block select-none"
+            className="w-full min-w-[440px] sm:min-w-0 h-auto block select-none"
             role="img"
             aria-label={title}
             onMouseLeave={() => setHoverIdx(null)}

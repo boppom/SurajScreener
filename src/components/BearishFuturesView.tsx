@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Download,
   History,
   Play,
   RotateCcw,
   Search,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type {
   BearishFuturesMatch,
@@ -117,6 +120,7 @@ export function BearishFuturesView({
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<BearishFuturesResponse | null>(initialData);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const didMountRef = useRef(false);
 
   const runScan = async (override?: {
@@ -298,21 +302,32 @@ export function BearishFuturesView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[268px_1fr] gap-6 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-[268px_1fr] gap-5 sm:gap-6 items-start">
       <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Bearish Futures</h2>
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Reset
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex items-center gap-1 px-2 py-1.5 min-h-[38px] text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Reset
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((prev) => !prev)}
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-md cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {mobileFiltersOpen ? 'Hide' : 'Filters'}
+              {mobileFiltersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} lg:block p-4 sm:p-5 space-y-5`}>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             Scans NSE Futures for EMA(4) &lt; EMA(7) bearish alignment and triggers Entry &amp; Exit strictly when Spot breaks below the 1st 15-min Low AND ATM PE Option breaks above its 1st 15-min High (with &le; -1.50% move). SL is Spot 1st 15-min High with 1:3 Targets &amp; TSL.
           </p>
@@ -579,19 +594,19 @@ export function BearishFuturesView({
             <div className="grid grid-cols-1 xl:grid-cols-[1fr_272px] gap-5 items-start">
               <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden min-w-0">
                 <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <div className="relative">
+                  <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                    <div className="relative w-full sm:w-auto">
                       <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Search symbol or sector"
-                        className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 w-48"
+                        className="pl-8 pr-3 py-2 min-h-[40px] text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 w-full sm:w-48"
                       />
                     </div>
 
-                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer min-h-[38px]">
                       <input
                         type="checkbox"
                         checked={onlySectorConfirmed}
@@ -601,7 +616,7 @@ export function BearishFuturesView({
                       Top 3 Loser Sectors Only
                     </label>
 
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400 cursor-pointer min-h-[36px]">
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400 cursor-pointer min-h-[38px]">
                       <input
                         type="checkbox"
                         checked={onlyFirst1hAlerts}
@@ -617,7 +632,7 @@ export function BearishFuturesView({
                       <button
                         type="button"
                         onClick={onOpenBacktest}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <History className="w-3.5 h-3.5" />
                         1Y Backtest
@@ -627,7 +642,7 @@ export function BearishFuturesView({
                       type="button"
                       onClick={handleExportCsv}
                       disabled={filteredResults.length === 0}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       Export CSV
@@ -672,6 +687,10 @@ export function BearishFuturesView({
                     {filteredResults.map((stock) => {
                       const sc = stock.sectorConfirmation;
                       const ready = isBfEntryReady(stock);
+                      const cap = stock.atmPe.capitalPerLot > 0 ? stock.atmPe.capitalPerLot : stock.atmPe.entryPremium * stock.atmPe.lotSize;
+                      const slPct = cap > 0 ? (stock.atmPe.stopLossValuePerLot / cap) * 100 : 0;
+                      const t1Pct = cap > 0 ? (stock.atmPe.target1ProfitPerLot / cap) * 100 : 0;
+                      const t3Pct = cap > 0 ? (stock.atmPe.target3ProfitPerLot / cap) * 100 : 0;
                       return (
                         <div
                           key={`m-${stock.symbol}`}
@@ -717,6 +736,23 @@ export function BearishFuturesView({
                             </span>
                           </div>
 
+                          <div className="grid grid-cols-3 gap-2 text-[11px] font-mono tabular-nums bg-slate-50 dark:bg-slate-800/60 p-2 rounded border border-slate-200/80 dark:border-slate-700/80">
+                            <div>
+                              <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">ATM PE</div>
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">{stock.atmPe.contract}</div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Target % Cap</div>
+                              <div className="font-semibold text-green-700 dark:text-emerald-400">
+                                +{t1Pct.toFixed(1)}% &rarr; +{t3Pct.toFixed(1)}%
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">SL Risk %</div>
+                              <div className="font-semibold text-red-700 dark:text-red-400">-{slPct.toFixed(1)}%</div>
+                            </div>
+                          </div>
+
                           <div className="flex items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
                             <div>
                               Spot ₹{stock.lastPrice.toFixed(2)} · Prev Low ₹{stock.prevDailyLow.toFixed(2)}
@@ -727,7 +763,7 @@ export function BearishFuturesView({
                                 e.stopPropagation();
                                 onInspectAtmPe(stock.symbol);
                               }}
-                              className="inline-flex items-center gap-1 px-3 py-2 min-h-[40px] text-xs font-sans font-medium text-blue-700 dark:text-blue-400 hover:text-blue-900 dark:hover:text-blue-300 cursor-pointer shrink-0"
+                              className="inline-flex items-center gap-1 px-3 py-2 min-h-[44px] text-xs font-sans font-medium text-blue-700 dark:text-blue-400 hover:text-blue-900 dark:hover:text-blue-300 cursor-pointer shrink-0"
                             >
                               Entry &amp; Exit
                               <ChevronRight className="w-3.5 h-3.5" />

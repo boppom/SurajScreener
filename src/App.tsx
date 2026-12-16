@@ -1,16 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowDownUp,
+  BookOpen,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
+  Code2,
+  Crosshair,
   Download,
+  History,
+  LayoutGrid,
   Moon,
   Play,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Sun,
+  TrendingDown,
+  TrendingUp,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { AlertNotificationPopup, type AlertPopupItem } from './components/AlertNotificationPopup';
 import { BacktestView } from './components/BacktestView';
@@ -283,6 +295,8 @@ export default function App() {
   const [onlySectorConfirmed, setOnlySectorConfirmed] = useState<boolean>(false);
   const [sortKey, setSortKey] = useState<SortKey>('sectorConf');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
+  const [mobileScannerFiltersOpen, setMobileScannerFiltersOpen] = useState<boolean>(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState<boolean>(false);
 
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
   const [preferredStrikeKey, setPreferredStrikeKey] = useState<OptionChartKey | null>(null);
@@ -1225,18 +1239,65 @@ export default function App() {
   );
   const fnoWaitingCount = Math.max(0, allFnoCandidates.length - fnoSatisfiedCount);
 
+  const bearishReadyCount = useMemo(
+    () =>
+      bearishFuturesData?.alertCount ??
+      (bearishFuturesData?.results ?? []).filter(
+        (r) =>
+          Boolean(r.first15mLowBroken ?? r.first1hLowBroken) &&
+          Boolean(r.optFirst15mHighBroken ?? r.optFirst1hHighBroken) &&
+          (r.spotMove150Passed ?? r.changePct <= -1.5)
+      ).length,
+    [bearishFuturesData]
+  );
+  const totalEntryReadyCount = fnoSatisfiedCount + bearishReadyCount;
+
+  const switchTab = useCallback((tabId: ActiveTab) => {
+    if (tabId !== 'entry_exit') {
+      setPreferredStrikeKey(null);
+      setPreferredInspectMode(null);
+      setPreferredSignalSlot(null);
+    }
+    setActiveTab(tabId);
+    setMobileMoreOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const mobilePageTitle = useMemo(() => {
+    switch (activeTab) {
+      case 'scanner':
+        return 'F&O Scanner';
+      case 'entry_exit':
+        return 'Entry & Exit';
+      case 'bearish_futures':
+        return 'Bearish Futures';
+      case 'swing':
+        return 'Cash Swing';
+      case 'backtest':
+        return '1Y Backtest';
+      case 'journal':
+        return 'Option Journal';
+      case 'rules':
+        return '14 Rules Matrix';
+      case 'python':
+        return 'Python Engine';
+      default:
+        return 'NSE Scanner';
+    }
+  }, [activeTab]);
+
   const effectiveAvailableSlots = isMarketClosed ? NSE_HOURLY_SLOTS : istContext.availableSlots;
   const effectiveCurrentSlot: CandleSlot = isMarketClosed ? '15:15' : istContext.currentSlot;
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
-      <header className="bg-white dark:bg-slate-900 border-b border-slate-300/90 dark:border-slate-800 sticky top-0 z-20 shadow-xs">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-5">
+    <div className="min-h-screen overflow-x-clip bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+      <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800 sticky top-0 z-30 shadow-xs">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 h-[52px] md:h-16 flex items-center justify-between gap-2 sm:gap-5">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab(
+              switchTab(
                 activeTab === 'swing'
                   ? 'swing'
                   : activeTab === 'bearish_futures'
@@ -1244,13 +1305,16 @@ export default function App() {
                   : 'scanner'
               );
             }}
-            className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate"
+            className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap truncate min-w-0"
           >
-            {activeTab === 'swing'
-              ? 'NSE Cash Swing Screener'
-              : activeTab === 'bearish_futures'
-              ? 'NSE Bearish Futures'
-              : 'NSE Futures Scanner'}
+            <span className="md:hidden">{mobilePageTitle}</span>
+            <span className="hidden md:inline">
+              {activeTab === 'swing'
+                ? 'NSE Cash Swing'
+                : activeTab === 'bearish_futures'
+                ? 'NSE Bearish Futures'
+                : 'NSE Futures Scanner'}
+            </span>
           </a>
 
           <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium">
@@ -1269,14 +1333,7 @@ export default function App() {
               <button
                 key={tabId}
                 type="button"
-                onClick={() => {
-                  if (tabId !== 'entry_exit') {
-                    setPreferredStrikeKey(null);
-                    setPreferredInspectMode(null);
-                    setPreferredSignalSlot(null);
-                  }
-                  setActiveTab(tabId);
-                }}
+                onClick={() => switchTab(tabId)}
                 className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
                   activeTab === tabId
                     ? 'border-slate-900 dark:border-blue-400 text-slate-900 dark:text-slate-100'
@@ -1288,14 +1345,14 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <div
               title={
                 isMarketLive
                   ? `NSE Live Trading Session · ${istContext.hhmmText}`
                   : `NSE Market Closed · Alerts Paused (${istContext.hhmmText})`
               }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] font-semibold tracking-wide whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 min-h-[36px] md:min-h-[34px] rounded-xl md:rounded-md border text-[10px] sm:text-[11px] font-semibold tracking-wide whitespace-nowrap ${
                 isMarketLive
                   ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700/80 text-emerald-800 dark:text-emerald-300'
                   : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
@@ -1311,7 +1368,8 @@ export default function App() {
                   }`}
                 />
               </span>
-              <span>{isMarketLive ? 'MARKET LIVE' : 'MARKET CLOSED'}</span>
+              <span className="sm:hidden">{isMarketLive ? 'LIVE' : 'CLOSED'}</span>
+              <span className="hidden sm:inline">{isMarketLive ? 'MARKET LIVE' : 'MARKET CLOSED'}</span>
             </div>
 
             <button
@@ -1319,12 +1377,12 @@ export default function App() {
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme'}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 min-w-[40px] md:min-w-0 px-2 md:px-2.5 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl md:rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {theme === 'dark' ? (
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
+                <Sun className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-amber-400" />
               ) : (
-                <Moon className="w-3.5 h-3.5 text-slate-600" />
+                <Moon className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-600" />
               )}
               <span className="hidden sm:inline">{theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
@@ -1334,90 +1392,80 @@ export default function App() {
                 type="button"
                 onClick={() => setSwingScanTick((t) => t + 1)}
                 disabled={swingLoading}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-xl md:rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {swingLoading ? 'Scanning...' : 'Scan Cash'}
+                <span className="sm:hidden">{swingLoading ? '...' : 'Scan'}</span>
+                <span className="hidden sm:inline">{swingLoading ? 'Scanning...' : 'Scan Cash'}</span>
               </button>
             ) : activeTab === 'bearish_futures' ? (
               <button
                 type="button"
                 onClick={() => setBearishFuturesScanTick((t) => t + 1)}
                 disabled={bearishFuturesLoading}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-xl md:rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {bearishFuturesLoading ? 'Scanning...' : 'Scan Bearish'}
+                <span className="sm:hidden">{bearishFuturesLoading ? '...' : 'Scan'}</span>
+                <span className="hidden sm:inline">{bearishFuturesLoading ? 'Scanning...' : 'Scan Bearish'}</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => {
-                  setActiveTab('scanner');
+                  switchTab('scanner');
                   void executeScan();
                 }}
                 disabled={isScanning || enabledCount === 0}
-                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-xl md:rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                {isScanning ? 'Scanning...' : 'Run Scanner'}
+                <span className="sm:hidden">{isScanning ? '...' : 'Scan'}</span>
+                <span className="hidden sm:inline">{isScanning ? 'Scanning...' : 'Run Scanner'}</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      <div className="md:hidden bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto text-xs font-medium">
-        {(
-          [
-            ['scanner', 'F&O Scanner'],
-            ['entry_exit', 'Entry & Exit'],
-            ['swing', 'Swing'],
-            ['bearish_futures', 'Bearish Fut'],
-            ['backtest', 'Backtest'],
-            ['journal', 'Journal'],
-            ['rules', 'Rules'],
-            ['python', 'Python'],
-          ] as const
-        ).map(([tabId, label]) => (
-          <button
-            key={tabId}
-            type="button"
-            onClick={() => {
-              if (tabId !== 'entry_exit') {
-                setPreferredStrikeKey(null);
-                setPreferredInspectMode(null);
-                setPreferredSignalSlot(null);
-              }
-              setActiveTab(tabId);
-            }}
-            className={`px-2.5 py-2 min-h-[40px] rounded-md whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === tabId
-                ? 'bg-slate-900 dark:bg-blue-600 text-white font-semibold'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-4 sm:py-6">
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 pt-3.5 pb-24 md:py-6">
         {activeTab === 'scanner' && (
-          <div className="grid grid-cols-1 lg:grid-cols-[268px_1fr] gap-6 items-start">
-            <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-              <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">1-Hour Screener</h2>
-                <button
-                  type="button"
-                  onClick={handleResetDefaults}
-                  className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset
-                </button>
+          <div className="grid grid-cols-1 lg:grid-cols-[268px_1fr] gap-4 sm:gap-6 items-start">
+            <aside className="border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-2xl md:rounded-lg shadow-sm overflow-hidden">
+              <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 lg:hidden shrink-0" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    1-Hour Screener
+                  </h2>
+                  <span className="lg:hidden text-[11px] font-mono text-slate-500 dark:text-slate-400 shrink-0">
+                    ({scanMode === 'bullish' ? 'Bull' : 'Bear'} · {candleSlot})
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResetDefaults}
+                    className="inline-flex items-center gap-1 min-h-[36px] px-1.5 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileScannerFiltersOpen((v) => !v)}
+                    className="lg:hidden inline-flex items-center gap-1 px-2.5 min-h-[36px] text-xs font-semibold border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    {mobileScannerFiltersOpen ? 'Hide' : 'Filters'}
+                    {mobileScannerFiltersOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
               </div>
-              <div className="p-5 space-y-5">
+              <div className={`${mobileScannerFiltersOpen ? 'block' : 'hidden'} lg:block p-4 sm:p-5 space-y-4 sm:space-y-5`}>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 Scans every 1-hour candle and checks Top 3 Gainer &amp; Loser sectors.
               </p>
@@ -1619,7 +1667,7 @@ export default function App() {
 
             <section className="space-y-5 min-w-0">
               {/* Strategy Slot Sub-Navigation Bar */}
-              <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-3.5 space-y-2.5">
+              <div className="border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-2xl md:rounded-lg shadow-sm p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 max-w-full">
                     {STRATEGY_SLOT_DEFS.map((slot) => {
@@ -1788,7 +1836,7 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-2xl md:rounded-lg shadow-sm divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-slate-800">
                     <div className="p-4">
                       <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Matched Stocks</div>
                       <div
@@ -1836,7 +1884,7 @@ export default function App() {
                   </div>
 
                   <div className="grid grid-cols-1 xl:grid-cols-[1fr_272px] gap-5 items-start">
-                    <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden min-w-0">
+                    <div className="border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-2xl md:rounded-lg shadow-sm overflow-hidden min-w-0">
                       <div className="px-3.5 sm:px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
                           <div className="relative flex-1 sm:flex-none">
@@ -2253,7 +2301,7 @@ export default function App() {
 
         {activeTab === 'rules' && (
           <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-            <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-4">
+            <div className="px-4 sm:px-6 py-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3 sm:gap-4">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   {scanMode === 'bullish' ? 'Bullish' : 'Bearish'} Strategy Filter Matrix (14 Conditions)
@@ -2262,12 +2310,12 @@ export default function App() {
                   Toggle individual Chartink conditions on or off, then run the 1-hour Python scanner.
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
                 <div className="flex items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800 rounded-md">
                   <button
                     type="button"
                     onClick={() => setScanMode('bullish')}
-                    className={`px-3 py-1 text-xs font-medium rounded cursor-pointer ${
+                    className={`px-3 py-1.5 min-h-[38px] text-xs font-medium rounded cursor-pointer ${
                       scanMode === 'bullish' ? 'bg-white dark:bg-slate-900 text-green-700 dark:text-emerald-400 shadow-xs' : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
@@ -2276,7 +2324,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setScanMode('bearish')}
-                    className={`px-3 py-1 text-xs font-medium rounded cursor-pointer ${
+                    className={`px-3 py-1.5 min-h-[38px] text-xs font-medium rounded cursor-pointer ${
                       scanMode === 'bearish' ? 'bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 shadow-xs' : 'text-slate-600 dark:text-slate-400'
                     }`}
                   >
@@ -2286,7 +2334,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleResetDefaults}
-                  className="px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  className="px-3.5 py-2 min-h-[44px] sm:min-h-[38px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                 >
                   Reset All 14
                 </button>
@@ -2297,7 +2345,7 @@ export default function App() {
                     void executeScan();
                   }}
                   disabled={isScanning || enabledCount === 0}
-                  className="px-4 py-2 text-xs font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 min-h-[44px] sm:min-h-[38px] text-xs font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 cursor-pointer"
                 >
                   Apply &amp; Run Scanner
                 </button>
@@ -2310,23 +2358,23 @@ export default function App() {
                 return (
                   <label
                     key={rule.id}
-                    className="px-6 py-3.5 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
+                    className="px-4 sm:px-6 py-3.5 min-h-[48px] flex items-center justify-between gap-3 sm:gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
                   >
-                    <div className="flex items-center gap-4 min-w-0">
+                    <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0">
                       <input
                         type="checkbox"
                         checked={enabled}
                         onChange={() => toggleRule(rule.id)}
-                        className="rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600"
+                        className="mt-0.5 sm:mt-0 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-blue-600 focus:ring-blue-600 shrink-0"
                       />
-                      <span className="text-xs font-mono text-slate-400 dark:text-slate-500 w-6">
+                      <span className="text-xs font-mono text-slate-400 dark:text-slate-500 w-5 shrink-0">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                        <div className="text-xs sm:text-sm font-medium text-slate-900 dark:text-slate-100 break-words">
                           {rule.expression}
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                        <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                           {rule.timeframe} · {rule.shortLabel}
                         </div>
                       </div>
@@ -2350,6 +2398,281 @@ export default function App() {
       </main>
 
       <AlertNotificationPopup popups={alertPopups} onDismiss={dismissAlertPopup} />
+
+      {/* Mobile More Workspaces Bottom Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspaces and controls"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shadow-2xl px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] space-y-4 animate-sheet-up"
+          >
+            <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto" />
+
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 tracking-tight">
+                  Workspaces &amp; Controls
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isMarketLive ? 'NSE Live Session' : 'NSE Market Closed'} · {istContext.hhmmText} IST
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="Close menu"
+                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'backtest' as const,
+                    label: '1Y Backtest',
+                    sub: 'F&O & Bearish ROI',
+                    Icon: History,
+                    tone: 'text-blue-600 dark:text-blue-400',
+                  },
+                  {
+                    id: 'swing' as const,
+                    label: 'Cash Swing',
+                    sub: 'ATH / 52W Keltner',
+                    Icon: TrendingUp,
+                    tone: 'text-emerald-600 dark:text-emerald-400',
+                  },
+                  {
+                    id: 'rules' as const,
+                    label: '14 Rules',
+                    sub: `${enabledCount}/14 Active`,
+                    Icon: SlidersHorizontal,
+                    tone: 'text-amber-600 dark:text-amber-400',
+                  },
+                  {
+                    id: 'python' as const,
+                    label: 'Python Engine',
+                    sub: 'Source & Endpoints',
+                    Icon: Code2,
+                    tone: 'text-slate-700 dark:text-slate-300',
+                  },
+                ] as const
+              ).map(({ id, label, sub, Icon, tone }) => {
+                const selected = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => switchTab(id)}
+                    className={`min-h-[72px] p-3.5 rounded-2xl border text-left transition-all active:scale-[0.98] flex flex-col justify-between cursor-pointer ${
+                      selected
+                        ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 shadow-xs'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <Icon className={`w-5 h-5 ${tone}`} />
+                      {selected && (
+                        <span className="text-[10px] font-semibold text-blue-700 dark:text-blue-400">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-2">
+                      <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-tight">
+                        {label}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                        {sub}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/50 divide-y divide-slate-200 dark:divide-slate-800 overflow-hidden">
+              <div className="px-4 py-2.5 min-h-[52px] flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockAudioContext();
+                    setAudioAlertsEnabled((prev) => !prev);
+                  }}
+                  className="flex-1 flex items-center gap-3 text-left min-h-[44px] cursor-pointer"
+                >
+                  {audioAlertsEnabled ? (
+                    <Volume2 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-5 h-5 text-slate-400 shrink-0" />
+                  )}
+                  <div>
+                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      Audio Alerts
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {audioAlertsEnabled ? 'Sound chimes active during live NSE hours' : 'Muted'}
+                    </div>
+                  </div>
+                </button>
+                <span
+                  className={`text-xs font-semibold font-mono ${
+                    audioAlertsEnabled ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'
+                  }`}
+                >
+                  {audioAlertsEnabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                className="w-full px-4 py-2.5 min-h-[52px] flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-100/70 dark:hover:bg-slate-800/80 transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  {theme === 'dark' ? (
+                    <Sun className="w-5 h-5 text-amber-400 shrink-0" />
+                  ) : (
+                    <Moon className="w-5 h-5 text-slate-600 shrink-0" />
+                  )}
+                  <div>
+                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                      Appearance Theme
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {theme === 'dark' ? 'Dark Mode enabled' : 'Light Mode enabled'}
+                    </div>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                  Switch to {theme === 'dark' ? 'Light' : 'Dark'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fixed Mobile Bottom Menu Panel */}
+      <nav
+        aria-label="Mobile bottom navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg border-t border-slate-200/90 dark:border-slate-800 shadow-[0_-8px_24px_-6px_rgba(15,23,42,0.1)] dark:shadow-[0_-8px_24px_-6px_rgba(0,0,0,0.45)] pb-safe"
+      >
+        <div className="grid grid-cols-5 h-[60px] items-center px-1">
+          <button
+            type="button"
+            onClick={() => switchTab('scanner')}
+            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-transform duration-150 active:scale-95 cursor-pointer ${
+              activeTab === 'scanner' && !mobileMoreOpen
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {activeTab === 'scanner' && !mobileMoreOpen && (
+              <span className="absolute top-0.5 w-6 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <Activity className="w-5 h-5 stroke-[2.1]" />
+            <span className="text-[10px] font-semibold tracking-tight leading-none mt-1 whitespace-nowrap">
+              Scanner
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('bearish_futures')}
+            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-transform duration-150 active:scale-95 cursor-pointer ${
+              activeTab === 'bearish_futures' && !mobileMoreOpen
+                ? 'text-red-600 dark:text-red-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {activeTab === 'bearish_futures' && !mobileMoreOpen && (
+              <span className="absolute top-0.5 w-6 h-[2.5px] rounded-full bg-red-600 dark:bg-red-400" />
+            )}
+            <div className="relative">
+              <TrendingDown className="w-5 h-5 stroke-[2.1]" />
+              {bearishReadyCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-mono font-bold flex items-center justify-center leading-none">
+                  {bearishReadyCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-semibold tracking-tight leading-none mt-1 whitespace-nowrap">
+              Bearish
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('entry_exit')}
+            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-transform duration-150 active:scale-95 cursor-pointer ${
+              activeTab === 'entry_exit' && !mobileMoreOpen
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {activeTab === 'entry_exit' && !mobileMoreOpen && (
+              <span className="absolute top-0.5 w-6 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <div className="relative">
+              <Crosshair className="w-5 h-5 stroke-[2.1]" />
+              {totalEntryReadyCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white text-[9px] font-mono font-bold flex items-center justify-center leading-none">
+                  {totalEntryReadyCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-semibold tracking-tight leading-none mt-1 whitespace-nowrap">
+              Entry
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => switchTab('journal')}
+            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-transform duration-150 active:scale-95 cursor-pointer ${
+              activeTab === 'journal' && !mobileMoreOpen
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {activeTab === 'journal' && !mobileMoreOpen && (
+              <span className="absolute top-0.5 w-6 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <BookOpen className="w-5 h-5 stroke-[2.1]" />
+            <span className="text-[10px] font-semibold tracking-tight leading-none mt-1 whitespace-nowrap">
+              Journal
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((prev) => !prev)}
+            aria-expanded={mobileMoreOpen}
+            className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-transform duration-150 active:scale-95 cursor-pointer ${
+              mobileMoreOpen || ['backtest', 'swing', 'rules', 'python'].includes(activeTab)
+                ? 'text-blue-600 dark:text-blue-400'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            {(mobileMoreOpen || ['backtest', 'swing', 'rules', 'python'].includes(activeTab)) && (
+              <span className="absolute top-0.5 w-6 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
+            )}
+            <LayoutGrid className="w-5 h-5 stroke-[2.1]" />
+            <span className="text-[10px] font-semibold tracking-tight leading-none mt-1 whitespace-nowrap">
+              Menu
+            </span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

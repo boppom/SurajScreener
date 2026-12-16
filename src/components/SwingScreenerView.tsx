@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Play, Search, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Play, Search, SlidersHorizontal, X } from 'lucide-react';
 import type {
   SwingHighScope,
   SwingKcBar,
@@ -140,7 +140,7 @@ function SwingKcChart({ stock }: { stock: SwingStockMatch }) {
       <div className="w-full overflow-x-auto">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full min-w-[640px] h-auto select-none"
+          className="w-full min-w-[460px] sm:min-w-0 h-auto select-none"
           role="img"
           aria-label={`${stock.displaySymbol} 1-Hour Keltner Channel chart`}
         >
@@ -301,6 +301,7 @@ export function SwingScreenerView({
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<SwingScanResponse | null>(initialData);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(
     initialData?.results[0]?.symbol ?? null
   );
@@ -412,16 +413,27 @@ export function SwingScreenerView({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[276px_1fr] gap-6 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-[276px_1fr] gap-5 sm:gap-6 items-start">
       <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Cash Swing Filters</h2>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Pure Cash Stocks · Non-Derivatives Only
-          </p>
+        <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Cash Swing Filters</h2>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Pure Cash Stocks · Non-Derivatives Only
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-md cursor-pointer shrink-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            {mobileFiltersOpen ? 'Hide' : 'Filters'}
+            {mobileFiltersOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} lg:block p-4 sm:p-5 space-y-5`}>
           <div>
             <label
               htmlFor="swing-universe"
@@ -702,18 +714,18 @@ export function SwingScreenerView({
 
             <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
               <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="relative">
+                <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+                  <div className="relative w-full sm:w-auto">
                     <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Filter cash symbol or sector"
-                      className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 w-52"
+                      className="pl-8 pr-3 py-2 min-h-[40px] text-xs border border-slate-300 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600 w-full sm:w-52"
                     />
                   </div>
-                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-green-800 dark:text-emerald-400 cursor-pointer min-h-[36px]">
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-green-800 dark:text-emerald-400 cursor-pointer min-h-[38px]">
                     <input
                       type="checkbox"
                       checked={onlyReadyToEnter}

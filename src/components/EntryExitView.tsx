@@ -969,6 +969,13 @@ export function EntryExitView({
         100
     ) / 100;
   const riskReward = stopLossValue > 0 ? targetProfitValue / stopLossValue : null;
+  const slRiskPct = capitalValue > 0 ? (stopLossValue / capitalValue) * 100 : 0;
+  const t1ProfitPct = capitalValue > 0 ? (targetProfitValue / capitalValue) * 100 : 0;
+  const t3ProfitPct = capitalValue > 0 ? (target3ProfitValue / capitalValue) * 100 : 0;
+  const spotSlRiskPct =
+    bfSpot15mPlan && bfSpot15mPlan.entrySpot > 0
+      ? ((bfSpot15mPlan.slSpot - bfSpot15mPlan.entrySpot) / bfSpot15mPlan.entrySpot) * 100
+      : 0;
 
   useEffect(() => {
     if (!intraday || !activeOptChart) return;
@@ -1537,7 +1544,7 @@ export function EntryExitView({
         </div>
 
         {/* One Strategy at a Time Switcher */}
-        <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+        <div className="grid grid-cols-3 gap-1 sm:gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
           <button
             type="button"
             onClick={() => {
@@ -1550,13 +1557,14 @@ export function EntryExitView({
               setLocalStrikeOverride(fnoMode === 'bullish' ? 'ce_next' : 'pe_next');
               setLocalSignalSlotOverride(null);
             }}
-            className={`px-2.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors text-center cursor-pointer ${
+            className={`px-1.5 sm:px-2.5 py-2 sm:py-2.5 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors text-center leading-tight cursor-pointer ${
               activeStrategy === 'fno_scanner'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            F&amp;O Scanner ({fnoTriggeredCards.length})
+            <span className="block sm:inline">F&amp;O Scanner</span>{' '}
+            <span className="font-mono text-[10px] sm:text-xs opacity-80">({fnoTriggeredCards.length})</span>
           </button>
 
           <button
@@ -1569,13 +1577,16 @@ export function EntryExitView({
               setLocalModeOverride('bearish');
               setLocalStrikeOverride('pe_atm');
             }}
-            className={`px-2.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors text-center cursor-pointer ${
+            className={`px-1.5 sm:px-2.5 py-2 sm:py-2.5 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors text-center leading-tight cursor-pointer ${
               activeStrategy === 'bearish_futures'
                 ? 'bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            Bearish Futures ({bearishFuturesData ? bfTriggeredCards.length : 'Manual'})
+            <span className="block sm:inline">Bearish Fut</span>{' '}
+            <span className="font-mono text-[10px] sm:text-xs opacity-80">
+              ({bearishFuturesData ? bfTriggeredCards.length : 'Manual'})
+            </span>
           </button>
 
           <button
@@ -1583,13 +1594,16 @@ export function EntryExitView({
             onClick={() => {
               setActiveStrategy('swing_screener');
             }}
-            className={`px-2.5 py-2.5 min-h-[44px] text-xs font-semibold rounded-md transition-colors text-center cursor-pointer ${
+            className={`px-1.5 sm:px-2.5 py-2 sm:py-2.5 min-h-[44px] text-[11px] sm:text-xs font-semibold rounded-md transition-colors text-center leading-tight cursor-pointer ${
               activeStrategy === 'swing_screener'
                 ? 'bg-white dark:bg-slate-900 text-green-800 dark:text-emerald-400 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            Swing Cash ({swingData ? readySwingStocks.length : 'Manual'})
+            <span className="block sm:inline">Swing Cash</span>{' '}
+            <span className="font-mono text-[10px] sm:text-xs opacity-80">
+              ({swingData ? readySwingStocks.length : 'Manual'})
+            </span>
           </button>
         </div>
 
@@ -1782,19 +1796,21 @@ export function EntryExitView({
                           pickAlertCard(card, true);
                         }
                       }}
-                      className={`px-3.5 py-2.5 min-h-[44px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 transition-colors cursor-pointer ${
+                      className={`px-3 sm:px-3.5 py-3 sm:py-2.5 min-h-[48px] flex flex-col sm:flex-row sm:flex-nowrap sm:items-center justify-between gap-1.5 sm:gap-4 transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-blue-50/70 dark:bg-blue-950/40'
                           : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0 sm:min-w-[260px] shrink-0">
-                        <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 w-5 shrink-0">
-                          {idx + 1}.
-                        </span>
-                        <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 font-mono tabular-nums break-words">
-                          {card.displaySymbol} {card.contract}
-                        </span>
+                      <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 sm:min-w-[260px] shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 w-5 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 font-mono tabular-nums break-words">
+                            {card.displaySymbol} {card.contract}
+                          </span>
+                        </div>
                         <CopySymbolButton
                           text={`${card.displaySymbol} ${card.contract}`}
                           label="Copy"
@@ -1802,7 +1818,7 @@ export function EntryExitView({
                         />
                       </div>
 
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 pl-7 sm:pl-0">
                         {card.changePct !== undefined && card.changePct !== null && (
                           <span
                             className={`text-xs font-mono tabular-nums font-bold whitespace-nowrap ${
@@ -1816,13 +1832,13 @@ export function EntryExitView({
                         <span className="text-xs font-mono tabular-nums font-bold whitespace-nowrap text-green-700 dark:text-emerald-400">
                           {timestampText}
                         </span>
-                        <span className="text-xs text-slate-700 dark:text-slate-300 font-medium font-mono whitespace-nowrap">
+                        <span className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 font-medium font-mono">
                           {sourceText}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-3 flex-1 min-w-0">
-                        <span className={`text-xs font-bold truncate ${sectorColor}`}>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 flex-1 min-w-0 pl-7 sm:pl-0">
+                        <span className={`text-[11px] sm:text-xs font-bold truncate ${sectorColor}`}>
                           {formatTop3SectorLabel(sc, card.mode, card.sector, false)}
                           {sectorPctStr && (
                             <span className="font-mono tabular-nums">{sectorPctStr}</span>
@@ -1830,7 +1846,7 @@ export function EntryExitView({
                         </span>
                         <span
                           className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
-                            isSelected ? 'text-blue-700 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                            isSelected ? 'text-blue-700 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           {isSelected ? 'Viewing' : 'Open'}
@@ -1938,17 +1954,19 @@ export function EntryExitView({
                           pickAlertCard(card, true);
                         }
                       }}
-                      className={`px-3.5 py-2.5 min-h-[44px] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-4 transition-colors cursor-pointer ${
+                      className={`px-3 sm:px-3.5 py-3 sm:py-2.5 min-h-[48px] flex flex-col sm:flex-row sm:flex-nowrap sm:items-center justify-between gap-1.5 sm:gap-4 transition-colors cursor-pointer ${
                         isSelected ? 'bg-blue-50/70 dark:bg-blue-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0 sm:min-w-[260px] shrink-0">
-                        <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 w-5 shrink-0">
-                          {idx + 1}.
-                        </span>
-                        <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 font-mono tabular-nums break-words">
-                          {card.displaySymbol} {card.contract}
-                        </span>
+                      <div className="flex items-center justify-between sm:justify-start gap-2 min-w-0 sm:min-w-[260px] shrink-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-mono tabular-nums text-slate-400 dark:text-slate-500 w-5 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 font-mono tabular-nums break-words">
+                            {card.displaySymbol} {card.contract}
+                          </span>
+                        </div>
                         <CopySymbolButton
                           text={`${card.displaySymbol} ${card.contract}`}
                           label="Copy"
@@ -1956,7 +1974,7 @@ export function EntryExitView({
                         />
                       </div>
 
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0 pl-7 sm:pl-0">
                         {(card.changePct ?? bfMeta?.changePct) !== undefined &&
                           (card.changePct ?? bfMeta?.changePct) !== null && (
                             <span className="text-xs font-mono tabular-nums font-bold whitespace-nowrap text-red-700 dark:text-red-400">
@@ -1971,13 +1989,13 @@ export function EntryExitView({
                         >
                           {crossTime} IST {!isCurrentCross ? '(>1h · No Alert)' : '(Current)'}
                         </span>
-                        <span className="text-xs text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap">
+                        <span className="text-[11px] sm:text-xs font-mono text-slate-700 dark:text-slate-300 font-medium">
                           {crossTrigger}
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between sm:justify-end gap-3 flex-1 min-w-0">
-                        <span className={`text-xs font-bold truncate ${sectorColor}`}>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 flex-1 min-w-0 pl-7 sm:pl-0">
+                        <span className={`text-[11px] sm:text-xs font-bold truncate ${sectorColor}`}>
                           {formatTop3SectorLabel(sc, 'bearish', bfMeta?.sector ?? card.sector, false)}
                           {sectorPctStr && (
                             <span className="font-mono tabular-nums">{sectorPctStr}</span>
@@ -1985,7 +2003,7 @@ export function EntryExitView({
                         </span>
                         <span
                           className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
-                            isSelected ? 'text-blue-700 dark:text-blue-400' : 'text-slate-400 dark:text-slate-500'
+                            isSelected ? 'text-blue-700 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'
                           }`}
                         >
                           {isSelected ? 'Viewing' : 'Open'}
@@ -2087,12 +2105,29 @@ export function EntryExitView({
                             <div className="font-semibold text-green-700 dark:text-emerald-400">
                               ₹{(plan.entryPrice ?? s.lastPrice).toFixed(2)}
                             </div>
+                            {plan.pnlFromEntryPct !== null && (
+                              <div
+                                className={`text-[10px] font-semibold ${
+                                  plan.pnlFromEntryPct >= 0
+                                    ? 'text-green-700 dark:text-emerald-400'
+                                    : 'text-red-700 dark:text-red-400'
+                                }`}
+                              >
+                                Live {plan.pnlFromEntryPct >= 0 ? '+' : ''}
+                                {plan.pnlFromEntryPct.toFixed(2)}%
+                              </div>
+                            )}
                           </div>
                           <div className="text-right">
                             <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">SL (KC Mid)</div>
                             <div className="font-semibold text-red-700 dark:text-red-400">
                               ₹{plan.stopLossPrice.toFixed(2)}
                             </div>
+                            {plan.riskPct !== null && (
+                              <div className="text-[10px] text-red-700 dark:text-red-400">
+                                Risk -{plan.riskPct.toFixed(1)}%
+                              </div>
+                            )}
                           </div>
                         </div>
                       </button>
@@ -2394,15 +2429,23 @@ export function EntryExitView({
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Target Profit ({safeLots} Lot)
               </div>
-              <div className="text-2xl font-semibold font-mono tabular-nums text-green-700 dark:text-emerald-400 mt-1">
-                +₹{formatInr(targetProfitValue)}
+              <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                <span className="text-2xl font-semibold font-mono tabular-nums text-green-700 dark:text-emerald-400">
+                  +₹{formatInr(targetProfitValue)}
+                </span>
+                <span className="text-xs sm:text-sm font-bold font-mono tabular-nums text-green-700 dark:text-emerald-400">
+                  (+{t1ProfitPct.toFixed(1)}% Capital)
+                </span>
               </div>
               <div className="text-xs text-green-700 dark:text-emerald-400 mt-0.5 font-mono tabular-nums font-medium">
-                T1 ₹{optionTargetPremium.toFixed(2)} · T3 ₹{(optionTarget3?.price ?? optionTargetPremium).toFixed(2)} (+₹{formatInr(target3ProfitValue)})
+                T1 ₹{optionTargetPremium.toFixed(2)} (+{t1ProfitPct.toFixed(1)}%) · T3 ₹{(optionTarget3?.price ?? optionTargetPremium).toFixed(2)} (+₹{formatInr(target3ProfitValue)} · +{t3ProfitPct.toFixed(1)}% Cap)
               </div>
               {!isActiveBfContext && intraday.entryPlan?.firstTarget && (
                 <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                   Spot 1st Target: {intraday.entryPlan.firstTarget.label} ₹{intraday.entryPlan.firstTarget.price.toFixed(2)}
+                  {intraday.entryPlan.firstTarget.distancePct !== undefined
+                    ? ` (${intraday.entryPlan.firstTarget.distancePct >= 0 ? '+' : ''}${intraday.entryPlan.firstTarget.distancePct.toFixed(2)}%)`
+                    : ''}
                 </div>
               )}
             </div>
@@ -2411,16 +2454,23 @@ export function EntryExitView({
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Max Stop Loss Risk ({safeLots} Lot)
               </div>
-              <div className="text-2xl font-semibold font-mono tabular-nums text-red-700 dark:text-red-400 mt-1">
-                -₹{formatInr(stopLossValue)}
+              <div className="mt-1 flex flex-wrap items-baseline gap-2">
+                <span className="text-2xl font-semibold font-mono tabular-nums text-red-700 dark:text-red-400">
+                  -₹{formatInr(stopLossValue)}
+                </span>
+                <span className="text-xs sm:text-sm font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
+                  (-{slRiskPct.toFixed(1)}% Capital Risk)
+                </span>
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                 <span className="text-red-700 dark:text-red-400 font-medium">
                   {isActiveBfContext && bfSpot15mPlan
-                    ? `15m High SL ₹${bfSpot15mPlan.slSpot.toFixed(2)} (Opt ₹${optionSlPremium.toFixed(2)})`
-                    : `09:15 SL ₹${optionSlPremium.toFixed(2)}`}
+                    ? `15m High SL ₹${bfSpot15mPlan.slSpot.toFixed(2)} (+${spotSlRiskPct.toFixed(2)}% Spot) · Opt ₹${optionSlPremium.toFixed(2)}`
+                    : `09:15 SL ₹${optionSlPremium.toFixed(2)} (-${slRiskPct.toFixed(1)}%)`}
                 </span>
-                {activeOptionTsl ? ` · TSL ₹${activeOptionTsl.price.toFixed(2)}` : ''}
+                {activeOptionTsl && optionEntryPremium > 0
+                  ? ` · TSL ₹${activeOptionTsl.price.toFixed(2)} (${((activeOptionTsl.price - optionEntryPremium) / optionEntryPremium * 100) >= 0 ? '+' : ''}${(((activeOptionTsl.price - optionEntryPremium) / optionEntryPremium) * 100).toFixed(1)}%)`
+                  : ''}
               </div>
             </div>
           </div>
@@ -2996,8 +3046,8 @@ export function EntryExitView({
 
           {/* CHARTS FIRST: STRIKE SELECTOR + 1H OPTION CHART + 1H SPOT CHART */}
           <div className="space-y-4">
-            <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-md w-full lg:w-auto">
+            <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm p-2.5 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-md w-full lg:w-auto">
                 {(
                   [
                     ['ce_next', `${intraday.displaySymbol} ${intraday.entryPlan.nextAtmCeStrike} CE (Next-ATM)`],
@@ -3010,7 +3060,7 @@ export function EntryExitView({
                     key={key}
                     type="button"
                     onClick={() => setSelectedStrikeKey(key)}
-                    className={`px-3 py-2 min-h-[40px] text-xs font-mono font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-2 sm:px-3 py-2 min-h-[44px] sm:min-h-[40px] text-[11px] sm:text-xs font-mono font-medium rounded transition-colors truncate sm:whitespace-nowrap cursor-pointer ${
                       selectedStrikeKey === key
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs ring-1 ring-slate-300 dark:ring-slate-600 font-bold'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -3019,19 +3069,21 @@ export function EntryExitView({
                     {label}
                   </button>
                 ))}
-                <CopySymbolButton
-                  text={`${intraday.displaySymbol} ${
-                    activeOptChart?.contract ?? intraday.entryPlan.recommendedContract
-                  }`}
-                  label="Copy"
-                />
+                <div className="col-span-2 sm:col-span-1 flex justify-end sm:justify-start">
+                  <CopySymbolButton
+                    text={`${intraday.displaySymbol} ${
+                      activeOptChart?.contract ?? intraday.entryPlan.recommendedContract
+                    }`}
+                    label="Copy"
+                  />
+                </div>
               </div>
 
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md shrink-0">
+              <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => setChartType('both')}
-                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2 sm:px-3 py-2 min-h-[44px] sm:min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                     chartType === 'both'
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -3042,7 +3094,7 @@ export function EntryExitView({
                 <button
                   type="button"
                   onClick={() => setChartType('option')}
-                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2 sm:px-3 py-2 min-h-[44px] sm:min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                     chartType === 'option'
                       ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -3053,7 +3105,7 @@ export function EntryExitView({
                 <button
                   type="button"
                   onClick={() => setChartType('spot')}
-                  className={`px-3 py-2 min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2 sm:px-3 py-2 min-h-[44px] sm:min-h-[40px] text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                     chartType === 'spot'
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -3253,11 +3305,11 @@ export function EntryExitView({
                   </span>
                 </div>
 
-                <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60 dark:bg-slate-800/40">
+                <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 bg-slate-50/60 dark:bg-slate-800/40">
                   <span className="text-slate-700 dark:text-slate-300 font-medium">
                     Strike Lot Size &amp; Lots
                   </span>
-                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                  <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
                     <label htmlFor="lot-size-input" className="text-[11px] text-slate-500 dark:text-slate-400">
                       Lot
                     </label>
@@ -3269,7 +3321,7 @@ export function EntryExitView({
                       value={lotSizeOverride}
                       onChange={(e) => setLotSizeOverride(e.target.value)}
                       placeholder={String(defaultLotSize)}
-                      className="w-20 px-2.5 py-2 min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-20 px-2.5 py-2 min-h-[44px] sm:min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                     <span className="text-slate-400 dark:text-slate-500">×</span>
                     <label htmlFor="lots-count-input" className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -3282,15 +3334,15 @@ export function EntryExitView({
                       step={1}
                       value={lotsCount}
                       onChange={(e) => setLotsCount(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-16 px-2.5 py-2 min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-16 px-2.5 py-2 min-h-[44px] sm:min-h-[40px] text-sm sm:text-xs font-mono border border-slate-300 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                     <span className="text-slate-700 dark:text-slate-300 font-semibold">= {totalQty} qty</span>
                   </div>
                 </div>
 
-                <div className="px-4 sm:px-5 py-3 bg-slate-50/80 dark:bg-slate-800/60 flex items-center justify-between gap-3">
+                <div className="px-4 sm:px-5 py-3 bg-slate-50/80 dark:bg-slate-800/60 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-slate-900 dark:text-slate-100">Capital Required (Per Trade)</span>
-                  <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 text-sm">
+                  <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 text-sm text-right">
                     ₹{formatInr(capitalValue)}{' '}
                     <span className="font-normal text-xs text-slate-600 dark:text-slate-400">
                       (₹{optionEntryPremium.toFixed(2)} × {totalQty})
@@ -3299,31 +3351,44 @@ export function EntryExitView({
                 </div>
 
                 <div className="px-4 sm:px-5 py-3 bg-red-50/40 dark:bg-red-950/30 space-y-1">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-red-900 dark:text-red-300">
                       {isActiveBfContext && bfSpot15mPlan
                         ? `Max Loss Risk (15m High SL ₹${bfSpot15mPlan.slSpot.toFixed(2)} / Opt ₹${optionSlPremium.toFixed(2)})`
                         : `Max Loss Risk per Trade (SL ₹${optionSlPremium.toFixed(2)})`}
                     </span>
-                    <span className="font-mono tabular-nums font-bold text-red-700 dark:text-red-400 text-sm">
-                      -₹{formatInr(stopLossValue)}
+                    <span className="font-mono tabular-nums font-bold text-red-700 dark:text-red-400 text-sm text-right">
+                      -₹{formatInr(stopLossValue)}{' '}
+                      <span className="text-xs">(-{slRiskPct.toFixed(1)}% Cap)</span>
                     </span>
                   </div>
                   <div className="text-[11px] font-mono tabular-nums text-red-800/90 dark:text-red-300/90">
                     {isActiveBfContext && bfSpot15mPlan
-                      ? `Spot Risk = (15m High ₹${bfSpot15mPlan.slSpot.toFixed(2)} − 15m Low ₹${bfSpot15mPlan.entrySpot.toFixed(2)}) = ₹${bfSpot15mPlan.riskPerUnit.toFixed(2)}/sh · Opt Risk ₹${slRiskPerUnit.toFixed(2)} × ${totalQty} qty`
-                      : `Risk = (Entry ₹${optionEntryPremium.toFixed(2)} − 09:15 Low ₹${optionSlPremium.toFixed(2)}) = ₹${slRiskPerUnit.toFixed(2)}/unit × ${totalQty} qty`}
+                      ? `Spot Risk = +${spotSlRiskPct.toFixed(2)}% (₹${bfSpot15mPlan.riskPerUnit.toFixed(2)}/sh) · Opt Risk -${slRiskPct.toFixed(1)}% (₹${slRiskPerUnit.toFixed(2)} × ${totalQty})`
+                      : `Risk = (₹${optionEntryPremium.toFixed(2)} − ₹${optionSlPremium.toFixed(2)}) = ₹${slRiskPerUnit.toFixed(2)}/unit × ${totalQty} (-${slRiskPct.toFixed(1)}% Capital)`}
                   </div>
                 </div>
 
-                <div className="px-4 sm:px-5 py-3 bg-green-50/40 dark:bg-emerald-950/30 flex items-center justify-between gap-3">
-                  <span className="font-semibold text-green-900 dark:text-emerald-300">
-                    1st Target Profit ({optionTarget1?.label ?? 'T1'} · ₹{optionTargetPremium.toFixed(2)})
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-green-700 dark:text-emerald-400 text-sm">
-                    +₹{formatInr(targetProfitValue)}
-                    {riskReward !== null ? ` (1:${riskReward.toFixed(1)} R:R)` : ''}
-                  </span>
+                <div className="px-4 sm:px-5 py-3 bg-green-50/40 dark:bg-emerald-950/30 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-green-900 dark:text-emerald-300">
+                      1st Target Profit ({optionTarget1?.label ?? 'T1'} · ₹{optionTargetPremium.toFixed(2)})
+                    </span>
+                    <span className="font-mono tabular-nums font-bold text-green-700 dark:text-emerald-400 text-sm text-right">
+                      +₹{formatInr(targetProfitValue)}{' '}
+                      <span className="text-xs">
+                        (+{t1ProfitPct.toFixed(1)}% Cap{riskReward !== null ? ` · 1:${riskReward.toFixed(1)} R:R` : ''})
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-green-800/90 dark:text-emerald-300/90">
+                    <span>
+                      Final Target ({optionTarget3?.label ?? 'T3'} · ₹{(optionTarget3?.price ?? optionTargetPremium).toFixed(2)})
+                    </span>
+                    <span className="font-semibold">
+                      +₹{formatInr(target3ProfitValue)} (+{t3ProfitPct.toFixed(1)}% Capital)
+                    </span>
+                  </div>
                 </div>
 
                 <div className="px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -3437,15 +3502,92 @@ export function EntryExitView({
                     </div>
                   )}
 
-                  <div className="overflow-x-auto">
+                  {/* Mobile Target Cards */}
+                  <div className="sm:hidden divide-y divide-slate-200/80 dark:divide-slate-800 text-xs">
+                    {optionTargets.map((tgt, idx) => {
+                      const spotTgt = isActiveBfContext ? bfSpot15mPlan?.targets?.[idx] : undefined;
+                      const isHit = Boolean(spotTgt?.hit ?? tgt.hit);
+                      const scaledProfit =
+                        Math.round(Math.max(0, tgt.price - optionEntryPremium) * totalQty * 100) /
+                        100;
+                      const targetCapitalPct =
+                        optionEntryPremium > 0
+                          ? ((tgt.price - optionEntryPremium) / optionEntryPremium) * 100
+                          : tgt.distancePct ?? 0;
+                      const tslCapitalPct =
+                        optionEntryPremium > 0
+                          ? ((tgt.tslPrice - optionEntryPremium) / optionEntryPremium) * 100
+                          : 0;
+                      const spotTgtPct =
+                        spotTgt && bfSpot15mPlan && bfSpot15mPlan.entrySpot > 0
+                          ? ((bfSpot15mPlan.entrySpot - spotTgt.price) / bfSpot15mPlan.entrySpot) * 100
+                          : null;
+                      return (
+                        <div
+                          key={`m-${tgt.step}`}
+                          className={`p-3.5 space-y-2 ${isHit ? 'bg-green-50/50 dark:bg-emerald-950/30' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              {isActiveBfContext ? tgt.label : `T${tgt.step} (${tgt.label})`}
+                              {isHit && (
+                                <span className="ml-2 text-[11px] font-bold text-green-700 dark:text-emerald-400">
+                                  HIT
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-mono tabular-nums font-bold text-green-700 dark:text-emerald-400">
+                              +₹{formatInr(scaledProfit)} (+{targetCapitalPct.toFixed(1)}% Cap)
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 font-mono tabular-nums text-[11px] bg-slate-50 dark:bg-slate-800/60 rounded p-2">
+                            <div>
+                              <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                                Target Price &amp; %
+                              </div>
+                              <div className="font-semibold text-green-700 dark:text-emerald-400">
+                                {isActiveBfContext && spotTgt
+                                  ? `Spot ₹${spotTgt.price.toFixed(2)}${spotTgtPct !== null ? ` (-${spotTgtPct.toFixed(2)}%)` : ''}`
+                                  : `₹${tgt.price.toFixed(2)} (+${targetCapitalPct.toFixed(1)}%)`}
+                              </div>
+                              {isActiveBfContext && spotTgt && (
+                                <div className="text-slate-500 dark:text-slate-400">
+                                  Opt ₹{tgt.price.toFixed(2)} (+{targetCapitalPct.toFixed(1)}%)
+                                </div>
+                              )}
+                            </div>
+                            <div className="text-right">
+                              <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                                Trail SL ({spotTgt?.tslLabel ?? tgt.tslLabel})
+                              </div>
+                              <div className="font-semibold text-red-700 dark:text-red-400">
+                                {isActiveBfContext && spotTgt
+                                  ? `Spot ₹${spotTgt.tslPrice.toFixed(2)}`
+                                  : `₹${tgt.tslPrice.toFixed(2)}`}
+                              </div>
+                              <div className="text-slate-500 dark:text-slate-400">
+                                Opt ₹{tgt.tslPrice.toFixed(2)} ({tslCapitalPct >= 0 ? '+' : ''}
+                                {tslCapitalPct.toFixed(1)}% Cap)
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop Targets & TSL Table */}
+                  <div className="hidden sm:block overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           <th className="py-2 px-3 sm:px-4">Target</th>
                           <th className="py-2 px-2.5 sm:px-3 text-right">
-                            {isActiveBfContext ? 'Spot / Opt Target' : 'Profit Price'}
+                            {isActiveBfContext ? 'Spot / Opt Target' : 'Target Price'}
                           </th>
-                          <th className="py-2 px-2.5 sm:px-3 text-right">Profit ({safeLots} Lot)</th>
+                          <th className="py-2 px-2.5 sm:px-3 text-right">
+                            Profit ({safeLots} Lot) / % Cap
+                          </th>
                           <th className="py-2 px-3 sm:px-4 text-right">Trail SL (TSL)</th>
                         </tr>
                       </thead>
@@ -3456,6 +3598,18 @@ export function EntryExitView({
                           const scaledProfit =
                             Math.round(Math.max(0, tgt.price - optionEntryPremium) * totalQty * 100) /
                             100;
+                          const targetCapitalPct =
+                            optionEntryPremium > 0
+                              ? ((tgt.price - optionEntryPremium) / optionEntryPremium) * 100
+                              : tgt.distancePct ?? 0;
+                          const tslCapitalPct =
+                            optionEntryPremium > 0
+                              ? ((tgt.tslPrice - optionEntryPremium) / optionEntryPremium) * 100
+                              : 0;
+                          const spotTgtPct =
+                            spotTgt && bfSpot15mPlan && bfSpot15mPlan.entrySpot > 0
+                              ? ((bfSpot15mPlan.entrySpot - spotTgt.price) / bfSpot15mPlan.entrySpot) * 100
+                              : null;
                           return (
                             <tr
                               key={tgt.step}
@@ -3474,7 +3628,14 @@ export function EntryExitView({
                               <td className="py-2.5 px-2.5 sm:px-3 text-right font-semibold text-green-700 dark:text-emerald-400">
                                 {isActiveBfContext && spotTgt ? (
                                   <div>
-                                    <div>Spot ₹{spotTgt.price.toFixed(2)}</div>
+                                    <div>
+                                      Spot ₹{spotTgt.price.toFixed(2)}{' '}
+                                      {spotTgtPct !== null && (
+                                        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                                          (-{spotTgtPct.toFixed(2)}%)
+                                        </span>
+                                      )}
+                                    </div>
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
                                       Opt ₹{tgt.price.toFixed(2)}
                                     </div>
@@ -3484,7 +3645,10 @@ export function EntryExitView({
                                 )}
                               </td>
                               <td className="py-2.5 px-2.5 sm:px-3 text-right font-semibold text-green-700 dark:text-emerald-400">
-                                +₹{formatInr(scaledProfit)}
+                                <div>+₹{formatInr(scaledProfit)}</div>
+                                <div className="text-[11px] font-bold">
+                                  +{targetCapitalPct.toFixed(1)}% Cap
+                                </div>
                               </td>
                               <td className="py-2.5 px-3 sm:px-4 text-right text-red-700 dark:text-red-400 font-semibold">
                                 {isActiveBfContext && spotTgt ? (
@@ -3496,16 +3660,23 @@ export function EntryExitView({
                                       </span>
                                     </div>
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
-                                      Opt ₹{tgt.tslPrice.toFixed(2)}
+                                      Opt ₹{tgt.tslPrice.toFixed(2)} ({tslCapitalPct >= 0 ? '+' : ''}
+                                      {tslCapitalPct.toFixed(1)}% Cap)
                                     </div>
                                   </div>
                                 ) : (
-                                  <>
-                                    ₹{tgt.tslPrice.toFixed(2)}{' '}
-                                    <span className="text-[11px] font-sans font-normal text-slate-500 dark:text-slate-400">
-                                      ({tgt.tslLabel})
-                                    </span>
-                                  </>
+                                  <div>
+                                    <div>
+                                      ₹{tgt.tslPrice.toFixed(2)}{' '}
+                                      <span className="text-[11px] font-sans font-normal text-slate-500 dark:text-slate-400">
+                                        ({tgt.tslLabel})
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
+                                      {tslCapitalPct >= 0 ? '+' : ''}
+                                      {tslCapitalPct.toFixed(1)}% Cap
+                                    </div>
+                                  </div>
                                 )}
                               </td>
                             </tr>
@@ -3517,26 +3688,26 @@ export function EntryExitView({
                 </div>
               )}
 
-              {/* Stop Loss Rules (Exit Immediately) with exact Loss Values */}
+              {/* Stop Loss Rules (Exit Immediately) with exact Loss Values & % */}
               <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-                <div className="px-4 sm:px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                <div className="px-4 sm:px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Stop Loss Rules (Exit Immediately)
                   </h3>
                   <span className="font-mono tabular-nums text-xs font-bold text-red-700 dark:text-red-400">
-                    Loss Risk: -₹{formatInr(stopLossValue)}
+                    Loss Risk: -₹{formatInr(stopLossValue)} (-{slRiskPct.toFixed(1)}% Capital)
                   </span>
                 </div>
 
                 {isActiveBfContext && bfSpot15mPlan ? (
                   <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
                     <div className="p-4 sm:p-5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
                           1. 1st 15m Candle (09:15–09:30) High SL
                         </span>
                         <span className="font-mono tabular-nums font-bold text-red-700 dark:text-red-400">
-                          Spot ₹{bfSpot15mPlan.slSpot.toFixed(2)} (Opt ₹{optionSlPremium.toFixed(2)})
+                          Spot ₹{bfSpot15mPlan.slSpot.toFixed(2)} (+{spotSlRiskPct.toFixed(2)}%) · Opt ₹{optionSlPremium.toFixed(2)} (-{slRiskPct.toFixed(1)}%)
                         </span>
                       </div>
                       <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -3548,12 +3719,12 @@ export function EntryExitView({
                         <span className="font-mono font-semibold text-red-700 dark:text-red-400">
                           ₹{bfSpot15mPlan.slSpot.toFixed(2)}
                         </span>{' '}
-                        (1st 15m candle High · Risk ₹{bfSpot15mPlan.riskPerUnit.toFixed(2)}/sh, est. option loss -₹{formatInr(stopLossValue)}).
+                        (1st 15m candle High · Spot +{spotSlRiskPct.toFixed(2)}%, est. option loss -₹{formatInr(stopLossValue)} / -{slRiskPct.toFixed(1)}% of capital).
                       </p>
                     </div>
 
                     <div className="p-4 sm:p-5 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
                           2. Trailing SL Rules (1:3 Risk:Reward)
                         </span>
@@ -3564,7 +3735,7 @@ export function EntryExitView({
                       <ul className="text-slate-600 dark:text-slate-400 space-y-1 leading-relaxed">
                         <li>
                           • <span className="font-semibold text-slate-800 dark:text-slate-200">T1 (1:1 ₹{bfSpot15mPlan.t1Spot.toFixed(2)}) hit</span> &rarr; Move SL to{' '}
-                          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">Entry (₹{bfSpot15mPlan.entrySpot.toFixed(2)})</span>
+                          <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">Entry (₹{bfSpot15mPlan.entrySpot.toFixed(2)} · 0.0% Risk)</span>
                         </li>
                         <li>
                           • <span className="font-semibold text-slate-800 dark:text-slate-200">T2 (1:2 ₹{bfSpot15mPlan.t2Spot.toFixed(2)}) met</span> &rarr; Move SL to{' '}
@@ -3580,12 +3751,12 @@ export function EntryExitView({
                 ) : (
                   <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs">
                     <div className="p-4 sm:p-5 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-semibold text-slate-900 dark:text-slate-100">
                           1. Option 1st Candle (09:15) Low SL
                         </span>
                         <span className="font-mono tabular-nums font-bold text-red-700 dark:text-red-400">
-                          ₹{activeOptionFirstLowSl !== null ? activeOptionFirstLowSl.toFixed(2) : '—'} (-₹{formatInr(stopLossValue)})
+                          ₹{activeOptionFirstLowSl !== null ? activeOptionFirstLowSl.toFixed(2) : '—'} (-₹{formatInr(stopLossValue)} / -{slRiskPct.toFixed(1)}%)
                         </span>
                       </div>
                       <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -3595,7 +3766,7 @@ export function EntryExitView({
                         </span>{' '}
                         immediately below{' '}
                         <span className="font-mono font-semibold text-red-700 dark:text-red-400">₹{optionSlPremium.toFixed(2)}</span>{' '}
-                        (loss <span className="font-mono font-semibold text-red-700 dark:text-red-400">-₹{formatInr(stopLossValue)}</span> for {totalQty} qty).
+                        (loss <span className="font-mono font-semibold text-red-700 dark:text-red-400">-₹{formatInr(stopLossValue)} · -{slRiskPct.toFixed(1)}% of ₹{formatInr(capitalValue)} capital</span>).
                       </p>
                       <div className="flex items-center gap-2 pt-1">
                         <label htmlFor="broker-sl-input" className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">

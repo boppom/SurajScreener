@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Download, Play } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Download, Play, SlidersHorizontal } from 'lucide-react';
 import type {
   BacktestResponse,
   BacktestStrategy,
+  BacktestTrade,
   ScanMode,
   UniverseId,
 } from '../types/scanner';
@@ -10,6 +11,40 @@ import type {
 interface BacktestViewProps {
   initialStrategy?: BacktestStrategy;
   strategySyncTick?: number;
+}
+
+function computeTradeCapitalMetrics(t: BacktestTrade, lotsPerTrade: number) {
+  const tradePnl = (t.pnlValue ?? 0) * lotsPerTrade;
+  const qtyTotal = (t.lotSize ?? 0) * lotsPerTrade;
+  let notional = qtyTotal > 0 ? t.entryPrice * qtyTotal : 0;
+  if (notional <= 0 && Math.abs(t.pnlPct) > 0.0001 && Math.abs(tradePnl) > 0) {
+    notional = Math.abs(tradePnl / (t.pnlPct / 100));
+  }
+  const marginCapital = notional * 0.2;
+  const marginRoiPct = marginCapital > 0 ? (tradePnl / marginCapital) * 100 : 0;
+
+  const isBear = t.mode === 'bearish';
+  const finalTarget = t.target3Price ?? t.targetPrice;
+  const targetSpotPct =
+    t.entryPrice > 0
+      ? ((isBear ? t.entryPrice - finalTarget : finalTarget - t.entryPrice) / t.entryPrice) * 100
+      : 0;
+  const slSpotPct =
+    t.stopLossPrice !== undefined && t.entryPrice > 0
+      ? (Math.abs(t.entryPrice - t.stopLossPrice) / t.entryPrice) * 100
+      : null;
+
+  return {
+    tradePnl,
+    qtyTotal,
+    notional,
+    marginCapital,
+    marginRoiPct,
+    targetSpotPct,
+    targetMarginPct: targetSpotPct * 5,
+    slSpotPct,
+    slMarginPct: slSpotPct !== null ? slSpotPct * 5 : null,
+  };
 }
 
 export function BacktestView({
@@ -31,6 +66,7 @@ export function BacktestView({
   const [requireVwapSl, setRequireVwapSl] = useState<boolean>(true);
   const [requireMove150, setRequireMove150] = useState<boolean>(false);
   const [lotsPerTrade, setLotsPerTrade] = useState<number>(1);
+  const [mobileConfigOpen, setMobileConfigOpen] = useState<boolean>(true);
 
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,12 +122,80 @@ export function BacktestView({
         throw new Error(payload.error || 'Backtest failed');
       }
       setData(payload as BacktestResponse);
+      setMobileConfigOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to execute historical backtest');
     } finally {
       setLoading(false);
     }
   };
+
+  const capitalAnalytics = useMemo(() => {
+    if (!data) return null;
+    const trades = data.trades ?? [];
+    let marginCapSum = 0;
+    let marginCapCount = 0;
+    let grossProfitSpotPct = 0;
+    let grossLossSpotPct = 0;
+
+    const byYear: Record<
+      string,
+      { marginSum: number; marginCnt: number; profitSpot: number; lossSpot: number }
+    > = {};
+    const byMonth: Record<
+      string,
+      { marginSum: number; marginCnt: number; profitSpot: number; lossSpot: number }
+    > = {};
+
+    for (const t of trades) {
+      const m = computeTradeCapitalMetrics(t, lotsPerTrade);
+      const yr = t.date.slice(0, 4);
+      const mo = t.date.slice(0, 7);
+      if (!byYear[yr]) byYear[yr] = { marginSum: 0, marginCnt: 0, profitSpot: 0, lossSpot: 0 };
+      if (!byMonth[mo]) byMonth[mo] = { marginSum: 0, marginCnt: 0, profitSpot: 0, lossSpot: 0 };
+
+      if (m.marginCapital > 0) {
+        marginCapSum += m.marginCapital;
+        marginCapCount += 1;
+        byYear[yr].marginSum += m.marginCapital;
+        byYear[yr].marginCnt += 1;
+        byMonth[mo].marginSum += m.marginCapital;
+        byMonth[mo].marginCnt += 1;
+      }
+
+      if (t.pnlPct > 0) {
+        grossProfitSpotPct += t.pnlPct;
+        byYear[yr].profitSpot += t.pnlPct;
+        byMonth[mo].profitSpot += t.pnlPct;
+      } else {
+        grossLossSpotPct += t.pnlPct;
+        byYear[yr].lossSpot += t.pnlPct;
+        byMonth[mo].lossSpot += t.pnlPct;
+      }
+    }
+
+    const avgMarginCap = marginCapCount > 0 ? marginCapSum / marginCapCount : 0;
+    const profitVal = (data.totalProfitValue ?? 0) * lotsPerTrade;
+    const lossVal = (data.totalLossValue ?? 0) * lotsPerTrade;
+    const netVal = (data.netPnlValue ?? (profitVal - lossVal) / lotsPerTrade) * lotsPerTrade;
+    const avgWinVal = (data.avgWinValue ?? 0) * lotsPerTrade;
+    const avgLossVal = (data.avgLossValue ?? 0) * lotsPerTrade;
+    const maxDdVal = (data.maxDrawdownValue ?? 0) * lotsPerTrade;
+
+    return {
+      avgMarginCap,
+      profitMarginPct: avgMarginCap > 0 ? (profitVal / avgMarginCap) * 100 : 0,
+      lossMarginPct: avgMarginCap > 0 ? -(lossVal / avgMarginCap) * 100 : 0,
+      netMarginPct: avgMarginCap > 0 ? (netVal / avgMarginCap) * 100 : 0,
+      avgWinMarginPct: avgMarginCap > 0 ? (avgWinVal / avgMarginCap) * 100 : 0,
+      avgLossMarginPct: avgMarginCap > 0 ? -(avgLossVal / avgMarginCap) * 100 : 0,
+      maxDdMarginPct: avgMarginCap > 0 ? (maxDdVal / avgMarginCap) * 100 : 0,
+      grossProfitSpotPct,
+      grossLossSpotPct,
+      byYear,
+      byMonth,
+    };
+  }, [data, lotsPerTrade]);
 
   const exportCsv = () => {
     if (!data || data.trades.length === 0) return;
@@ -114,33 +218,44 @@ export function BacktestView({
       'Exit Price',
       'Lot Size',
       'Lots',
-      'Return %',
+      'Margin Capital 20% (INR)',
+      'Spot Return %',
+      'Margin ROI %',
+      'Target Spot %',
+      'SL Spot %',
       'P&L (INR)',
       'Exit Reason',
     ];
-    const rows = data.trades.map((t) => [
-      t.date,
-      t.symbol,
-      t.mode.toUpperCase(),
-      t.entryTime,
-      t.entryPrice.toFixed(2),
-      t.vwapAtEntry.toFixed(2),
-      t.vwapAngleDeg.toFixed(1),
-      t.pivotRef,
-      t.stopLossPrice !== undefined ? t.stopLossPrice.toFixed(2) : '',
-      t.targetPrice.toFixed(2),
-      t.target1Price !== undefined ? t.target1Price.toFixed(2) : '',
-      t.target2Price !== undefined ? t.target2Price.toFixed(2) : '',
-      t.target3Price !== undefined ? t.target3Price.toFixed(2) : '',
-      t.tsl25Price !== undefined ? t.tsl25Price.toFixed(2) : '',
-      t.exitTime,
-      t.exitPrice.toFixed(2),
-      String(t.lotSize ?? ''),
-      String(lotsPerTrade),
-      t.pnlPct.toFixed(2),
-      ((t.pnlValue ?? 0) * lotsPerTrade).toFixed(2),
-      t.exitReason,
-    ]);
+    const rows = data.trades.map((t) => {
+      const m = computeTradeCapitalMetrics(t, lotsPerTrade);
+      return [
+        t.date,
+        t.symbol,
+        t.mode.toUpperCase(),
+        t.entryTime,
+        t.entryPrice.toFixed(2),
+        t.vwapAtEntry.toFixed(2),
+        t.vwapAngleDeg.toFixed(1),
+        t.pivotRef,
+        t.stopLossPrice !== undefined ? t.stopLossPrice.toFixed(2) : '',
+        t.targetPrice.toFixed(2),
+        t.target1Price !== undefined ? t.target1Price.toFixed(2) : '',
+        t.target2Price !== undefined ? t.target2Price.toFixed(2) : '',
+        t.target3Price !== undefined ? t.target3Price.toFixed(2) : '',
+        t.tsl25Price !== undefined ? t.tsl25Price.toFixed(2) : '',
+        t.exitTime,
+        t.exitPrice.toFixed(2),
+        String(t.lotSize ?? ''),
+        String(lotsPerTrade),
+        m.marginCapital.toFixed(2),
+        t.pnlPct.toFixed(2),
+        m.marginRoiPct.toFixed(2),
+        m.targetSpotPct.toFixed(2),
+        m.slSpotPct !== null ? m.slSpotPct.toFixed(2) : '',
+        m.tradePnl.toFixed(2),
+        t.exitReason,
+      ];
+    });
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -153,14 +268,23 @@ export function BacktestView({
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[270px_1fr] gap-5 sm:gap-6 items-start">
         <aside className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80">
+          <div className="px-4 sm:px-5 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {strategy === 'bearish_futures' ? '1-Year 15m Backtest' : '1-Year 1H Backtest'}
             </h2>
+            <button
+              type="button"
+              onClick={() => setMobileConfigOpen((prev) => !prev)}
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[38px] text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-md cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {mobileConfigOpen ? 'Hide' : 'Config'}
+              {mobileConfigOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
           </div>
-          <div className="p-5 space-y-5">
+          <div className={`${mobileConfigOpen ? 'block' : 'hidden'} lg:block p-4 sm:p-5 space-y-5`}>
           <div>
             <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Scanner Strategy</div>
             <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-md">
@@ -473,16 +597,31 @@ export function BacktestView({
                         <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Net Profit &amp; Loss ({lotsPerTrade} Lot{lotsPerTrade > 1 ? 's' : ''})
                         </div>
-                        <div
-                          className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
-                            netVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
-                          }`}
-                        >
-                          {formatInrSigned(netVal)}
+                        <div className="flex flex-wrap items-baseline gap-2 mt-1">
+                          <span
+                            className={`text-2xl font-bold font-mono tabular-nums ${
+                              netVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                            }`}
+                          >
+                            {formatInrSigned(netVal)}
+                          </span>
+                          {capitalAnalytics && capitalAnalytics.avgMarginCap > 0 && (
+                            <span
+                              className={`text-sm font-bold font-mono tabular-nums ${
+                                capitalAnalytics.netMarginPct >= 0
+                                  ? 'text-green-700 dark:text-emerald-400'
+                                  : 'text-red-700 dark:text-red-400'
+                              }`}
+                            >
+                              ({capitalAnalytics.netMarginPct >= 0 ? '+' : ''}
+                              {capitalAnalytics.netMarginPct.toFixed(1)}% Cap)
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
                           {data.totalReturnPct >= 0 ? '+' : ''}
-                          {data.totalReturnPct.toFixed(2)}% Spot Return · {data.universeLabel}
+                          {data.totalReturnPct.toFixed(2)}% Spot · Avg 20% Cap ₹
+                          {Math.round(capitalAnalytics?.avgMarginCap ?? 0).toLocaleString('en-IN')}
                         </div>
                       </div>
 
@@ -490,11 +629,19 @@ export function BacktestView({
                         <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Total Profit ({data.wins} Wins)
                         </div>
-                        <div className="text-2xl font-bold font-mono tabular-nums text-green-700 dark:text-emerald-400 mt-1">
-                          +{formatInrAbs(profitVal)}
+                        <div className="flex flex-wrap items-baseline gap-2 mt-1">
+                          <span className="text-2xl font-bold font-mono tabular-nums text-green-700 dark:text-emerald-400">
+                            +{formatInrAbs(profitVal)}
+                          </span>
+                          {capitalAnalytics && capitalAnalytics.avgMarginCap > 0 && (
+                            <span className="text-sm font-bold font-mono tabular-nums text-green-700 dark:text-emerald-400">
+                              (+{capitalAnalytics.profitMarginPct.toFixed(1)}% Cap)
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
-                          Avg Win: +{formatInrAbs(avgWinVal)} (+{data.avgWinPct.toFixed(2)}%)
+                          +{capitalAnalytics?.grossProfitSpotPct.toFixed(2) ?? '0.00'}% Spot · Avg Win +
+                          {formatInrAbs(avgWinVal)} (+{capitalAnalytics?.avgWinMarginPct.toFixed(1) ?? '0.0'}% Cap)
                         </div>
                       </div>
 
@@ -502,11 +649,19 @@ export function BacktestView({
                         <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Total Loss ({data.losses} Losses)
                         </div>
-                        <div className="text-2xl font-bold font-mono tabular-nums text-red-700 dark:text-red-400 mt-1">
-                          -{formatInrAbs(lossVal)}
+                        <div className="flex flex-wrap items-baseline gap-2 mt-1">
+                          <span className="text-2xl font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
+                            -{formatInrAbs(lossVal)}
+                          </span>
+                          {capitalAnalytics && capitalAnalytics.avgMarginCap > 0 && (
+                            <span className="text-sm font-bold font-mono tabular-nums text-red-700 dark:text-red-400">
+                              ({capitalAnalytics.lossMarginPct.toFixed(1)}% Cap)
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
-                          Avg Loss: -{formatInrAbs(avgLossVal)} ({data.avgLossPct.toFixed(2)}%)
+                          {capitalAnalytics?.grossLossSpotPct.toFixed(2) ?? '0.00'}% Spot · Avg Loss -
+                          {formatInrAbs(avgLossVal)} ({capitalAnalytics?.avgLossMarginPct.toFixed(1) ?? '0.0'}% Cap)
                         </div>
                       </div>
                     </div>
@@ -548,22 +703,82 @@ export function BacktestView({
                           -{formatInrAbs(maxDdVal)}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono tabular-nums">
-                          -{data.maxDrawdownPct.toFixed(2)}% peak-to-trough
+                          -{data.maxDrawdownPct.toFixed(2)}% Spot · -{capitalAnalytics?.maxDdMarginPct.toFixed(1) ?? '0.0'}% Cap
                         </div>
                       </div>
                     </div>
 
                     {yearlyRows.length > 0 && (
                       <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-3">
+                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
                           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
                             Yearly Profit &amp; Loss ({lotsPerTrade} Lot{lotsPerTrade > 1 ? 's' : ''})
                           </h3>
-                          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                            1-Year Total: {formatInrSigned(netVal)}
+                          <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            1Y Total: {formatInrSigned(netVal)} (
+                            {(capitalAnalytics?.netMarginPct ?? 0) >= 0 ? '+' : ''}
+                            {(capitalAnalytics?.netMarginPct ?? 0).toFixed(1)}% Cap)
                           </span>
                         </div>
-                        <div className="overflow-x-auto">
+
+                        {/* Mobile Yearly Cards */}
+                        <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+                          {yearlyRows.map((yr) => {
+                            const yProfit = yr.profitValue * lotsPerTrade;
+                            const yLoss = yr.lossValue * lotsPerTrade;
+                            const yNet = yr.netPnlValue * lotsPerTrade;
+                            const yStats = capitalAnalytics?.byYear[yr.label];
+                            const yCap =
+                              yStats && yStats.marginCnt > 0
+                                ? yStats.marginSum / yStats.marginCnt
+                                : capitalAnalytics?.avgMarginCap ?? 0;
+                            const yProfitCapPct = yCap > 0 ? (yProfit / yCap) * 100 : 0;
+                            const yLossCapPct = yCap > 0 ? -(yLoss / yCap) * 100 : 0;
+                            const yNetCapPct = yCap > 0 ? (yNet / yCap) * 100 : 0;
+                            return (
+                              <div key={`m-yr-${yr.year ?? yr.label}`} className="p-3.5 space-y-2 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <span className="font-bold font-mono text-sm text-slate-900 dark:text-slate-100">
+                                      {yr.label}
+                                    </span>
+                                    <span className="ml-2 font-mono text-slate-500 dark:text-slate-400">
+                                      {yr.trades}T ({yr.wins}W/{yr.losses}L · {yr.winRatePct.toFixed(0)}%)
+                                    </span>
+                                  </div>
+                                  <div
+                                    className={`text-right font-mono tabular-nums font-bold ${
+                                      yNet >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                                    }`}
+                                  >
+                                    <div>{formatInrSigned(yNet)}</div>
+                                    <div className="text-[11px]">
+                                      {yNetCapPct >= 0 ? '+' : ''}
+                                      {yNetCapPct.toFixed(1)}% Cap ({yr.returnPct >= 0 ? '+' : ''}
+                                      {yr.returnPct.toFixed(2)}% Spot)
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2 font-mono tabular-nums bg-slate-50 dark:bg-slate-800/60 p-2 rounded border border-slate-200/80 dark:border-slate-700/80">
+                                  <div>
+                                    <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Gross Profit</div>
+                                    <div className="font-semibold text-green-700 dark:text-emerald-400">
+                                      +{formatInrAbs(yProfit)} (+{yProfitCapPct.toFixed(1)}%)
+                                    </div>
+                                  </div>
+                                  <div className="text-right">
+                                    <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Gross Loss</div>
+                                    <div className="font-semibold text-red-700 dark:text-red-400">
+                                      -{formatInrAbs(yLoss)} ({yLossCapPct.toFixed(1)}%)
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="hidden md:block overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
                               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -572,9 +787,9 @@ export function BacktestView({
                                 <th className="py-2 px-3 text-right">Wins / Losses</th>
                                 <th className="py-2 px-3 text-right">Win %</th>
                                 <th className="py-2 px-3 text-right">Spot %</th>
-                                <th className="py-2 px-3 text-right">Gross Profit (₹)</th>
-                                <th className="py-2 px-3 text-right">Gross Loss (₹)</th>
-                                <th className="py-2 px-3 text-right">Net P&amp;L (₹)</th>
+                                <th className="py-2 px-3 text-right">Gross Profit (₹ / %)</th>
+                                <th className="py-2 px-3 text-right">Gross Loss (₹ / %)</th>
+                                <th className="py-2 px-3 text-right">Net P&amp;L (₹ / % Cap)</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -582,6 +797,14 @@ export function BacktestView({
                                 const yProfit = yr.profitValue * lotsPerTrade;
                                 const yLoss = yr.lossValue * lotsPerTrade;
                                 const yNet = yr.netPnlValue * lotsPerTrade;
+                                const yStats = capitalAnalytics?.byYear[yr.label];
+                                const yCap =
+                                  yStats && yStats.marginCnt > 0
+                                    ? yStats.marginSum / yStats.marginCnt
+                                    : capitalAnalytics?.avgMarginCap ?? 0;
+                                const yProfitCapPct = yCap > 0 ? (yProfit / yCap) * 100 : 0;
+                                const yLossCapPct = yCap > 0 ? -(yLoss / yCap) * 100 : 0;
+                                const yNetCapPct = yCap > 0 ? (yNet / yCap) * 100 : 0;
                                 return (
                                   <tr key={yr.year ?? yr.label} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                                     <td className="py-2 px-3 font-semibold font-mono text-slate-900 dark:text-slate-100">
@@ -605,17 +828,23 @@ export function BacktestView({
                                       {yr.returnPct.toFixed(2)}%
                                     </td>
                                     <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700 dark:text-emerald-400">
-                                      +{formatInrAbs(yProfit)}
+                                      <div>+{formatInrAbs(yProfit)}</div>
+                                      <div className="text-[10px]">+{yProfitCapPct.toFixed(1)}% Cap</div>
                                     </td>
                                     <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
-                                      -{formatInrAbs(yLoss)}
+                                      <div>-{formatInrAbs(yLoss)}</div>
+                                      <div className="text-[10px]">{yLossCapPct.toFixed(1)}% Cap</div>
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
                                         yNet >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                       }`}
                                     >
-                                      {formatInrSigned(yNet)}
+                                      <div>{formatInrSigned(yNet)}</div>
+                                      <div className="text-[10px] font-semibold">
+                                        {yNetCapPct >= 0 ? '+' : ''}
+                                        {yNetCapPct.toFixed(1)}% Cap
+                                      </div>
                                     </td>
                                   </tr>
                                 );
@@ -640,17 +869,23 @@ export function BacktestView({
                                   {data.totalReturnPct.toFixed(2)}%
                                 </td>
                                 <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700 dark:text-emerald-400">
-                                  +{formatInrAbs(profitVal)}
+                                  <div>+{formatInrAbs(profitVal)}</div>
+                                  <div className="text-[10px]">+{capitalAnalytics?.profitMarginPct.toFixed(1) ?? '0.0'}% Cap</div>
                                 </td>
                                 <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
-                                  -{formatInrAbs(lossVal)}
+                                  <div>-{formatInrAbs(lossVal)}</div>
+                                  <div className="text-[10px]">{capitalAnalytics?.lossMarginPct.toFixed(1) ?? '0.0'}% Cap</div>
                                 </td>
                                 <td
                                   className={`py-2 px-3 text-right font-mono tabular-nums font-bold ${
                                     netVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                   }`}
                                 >
-                                  {formatInrSigned(netVal)}
+                                  <div>{formatInrSigned(netVal)}</div>
+                                  <div className="text-[10px]">
+                                    {(capitalAnalytics?.netMarginPct ?? 0) >= 0 ? '+' : ''}
+                                    {(capitalAnalytics?.netMarginPct ?? 0).toFixed(1)}% Cap
+                                  </div>
                                 </td>
                               </tr>
                             </tbody>
@@ -661,16 +896,66 @@ export function BacktestView({
 
                     {monthlyRows.length > 0 && (
                       <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-3">
+                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-2">
                           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-700 dark:text-slate-300">
-                            Monthly-wise Profit &amp; Loss Breakdown ({monthlyRows.length} Months)
+                            Monthly-wise Profit &amp; Loss ({monthlyRows.length} Months)
                           </h3>
                           <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                             {monthlyRows.filter((m) => m.netPnlValue > 0).length} Green ·{' '}
                             {monthlyRows.filter((m) => m.netPnlValue < 0).length} Red Months
                           </span>
                         </div>
-                        <div className="overflow-x-auto">
+
+                        {/* Mobile Monthly Cards */}
+                        <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+                          {monthlyRows.map((m) => {
+                            const mProfit = m.profitValue * lotsPerTrade;
+                            const mLoss = m.lossValue * lotsPerTrade;
+                            const mNet = m.netPnlValue * lotsPerTrade;
+                            const mStats = m.month ? capitalAnalytics?.byMonth[m.month] : undefined;
+                            const mCap =
+                              mStats && mStats.marginCnt > 0
+                                ? mStats.marginSum / mStats.marginCnt
+                                : capitalAnalytics?.avgMarginCap ?? 0;
+                            const mProfitCapPct = mCap > 0 ? (mProfit / mCap) * 100 : 0;
+                            const mLossCapPct = mCap > 0 ? -(mLoss / mCap) * 100 : 0;
+                            const mNetCapPct = mCap > 0 ? (mNet / mCap) * 100 : 0;
+                            return (
+                              <div key={`m-mo-${m.month ?? m.label}`} className="p-3.5 space-y-2 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <div className="font-semibold text-slate-900 dark:text-slate-100">{m.label}</div>
+                                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                      {m.trades}T · {m.wins}W / {m.losses}L · {m.winRatePct.toFixed(0)}% Win
+                                    </div>
+                                  </div>
+                                  <div
+                                    className={`text-right font-mono tabular-nums font-bold ${
+                                      mNet >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                                    }`}
+                                  >
+                                    <div>{formatInrSigned(mNet)}</div>
+                                    <div className="text-[11px]">
+                                      {mNetCapPct >= 0 ? '+' : ''}
+                                      {mNetCapPct.toFixed(1)}% Cap ({m.returnPct >= 0 ? '+' : ''}
+                                      {m.returnPct.toFixed(2)}% Spot)
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-2 font-mono tabular-nums bg-slate-50 dark:bg-slate-800/60 p-2 rounded border border-slate-200/80 dark:border-slate-700/80">
+                                  <div className="text-green-700 dark:text-emerald-400 font-semibold">
+                                    Profit: +{formatInrAbs(mProfit)} (+{mProfitCapPct.toFixed(1)}%)
+                                  </div>
+                                  <div className="text-right text-red-700 dark:text-red-400 font-semibold">
+                                    Loss: -{formatInrAbs(mLoss)} ({mLossCapPct.toFixed(1)}%)
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div className="hidden md:block overflow-x-auto">
                           <table className="w-full text-left border-collapse">
                             <thead>
                               <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -679,9 +964,9 @@ export function BacktestView({
                                 <th className="py-2 px-3 text-right">W / L</th>
                                 <th className="py-2 px-3 text-right">Win %</th>
                                 <th className="py-2 px-3 text-right">Spot %</th>
-                                <th className="py-2 px-3 text-right">Total Profit (₹)</th>
-                                <th className="py-2 px-3 text-right">Total Loss (₹)</th>
-                                <th className="py-2 px-3 text-right">Net P&amp;L (₹)</th>
+                                <th className="py-2 px-3 text-right">Total Profit (₹ / %)</th>
+                                <th className="py-2 px-3 text-right">Total Loss (₹ / %)</th>
+                                <th className="py-2 px-3 text-right">Net P&amp;L (₹ / % Cap)</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
@@ -689,6 +974,14 @@ export function BacktestView({
                                 const mProfit = m.profitValue * lotsPerTrade;
                                 const mLoss = m.lossValue * lotsPerTrade;
                                 const mNet = m.netPnlValue * lotsPerTrade;
+                                const mStats = m.month ? capitalAnalytics?.byMonth[m.month] : undefined;
+                                const mCap =
+                                  mStats && mStats.marginCnt > 0
+                                    ? mStats.marginSum / mStats.marginCnt
+                                    : capitalAnalytics?.avgMarginCap ?? 0;
+                                const mProfitCapPct = mCap > 0 ? (mProfit / mCap) * 100 : 0;
+                                const mLossCapPct = mCap > 0 ? -(mLoss / mCap) * 100 : 0;
+                                const mNetCapPct = mCap > 0 ? (mNet / mCap) * 100 : 0;
                                 return (
                                   <tr key={m.month ?? m.label} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                                     <td className="py-2 px-3 font-medium text-slate-900 dark:text-slate-100">
@@ -712,17 +1005,23 @@ export function BacktestView({
                                       {m.returnPct.toFixed(2)}%
                                     </td>
                                     <td className="py-2 px-3 text-right font-mono tabular-nums text-green-700 dark:text-emerald-400">
-                                      +{formatInrAbs(mProfit)}
+                                      <div>+{formatInrAbs(mProfit)}</div>
+                                      <div className="text-[10px]">+{mProfitCapPct.toFixed(1)}% Cap</div>
                                     </td>
                                     <td className="py-2 px-3 text-right font-mono tabular-nums text-red-700 dark:text-red-400">
-                                      -{formatInrAbs(mLoss)}
+                                      <div>-{formatInrAbs(mLoss)}</div>
+                                      <div className="text-[10px]">{mLossCapPct.toFixed(1)}% Cap</div>
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-mono tabular-nums font-semibold ${
                                         mNet >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                       }`}
                                     >
-                                      {formatInrSigned(mNet)}
+                                      <div>{formatInrSigned(mNet)}</div>
+                                      <div className="text-[10px]">
+                                        {mNetCapPct >= 0 ? '+' : ''}
+                                        {mNetCapPct.toFixed(1)}% Cap
+                                      </div>
                                     </td>
                                   </tr>
                                 );
@@ -737,7 +1036,7 @@ export function BacktestView({
               })()}
 
               <div className="border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-lg shadow-sm overflow-hidden">
-                <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex items-center justify-between gap-4">
+                <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-slate-600 dark:text-slate-400">
                     {data.windowNote} · Completed in {(data.durationMs / 1000).toFixed(2)}s
                   </div>
@@ -745,7 +1044,7 @@ export function BacktestView({
                     type="button"
                     onClick={exportCsv}
                     disabled={data.trades.length === 0}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Export CSV
@@ -757,7 +1056,72 @@ export function BacktestView({
                     No trades matched all conditions over the last 1 year. Try disabling VWAP touch or switching baskets.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <>
+                  {/* Mobile Trade Cards */}
+                  <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-800">
+                    {data.trades.map((t, idx) => {
+                      const m = computeTradeCapitalMetrics(t, lotsPerTrade);
+                      return (
+                        <div key={`m-bt-${t.date}-${t.symbol}-${idx}`} className="p-3.5 space-y-2 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="font-bold text-sm text-slate-900 dark:text-slate-100">{t.symbol}</div>
+                              <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                {t.date} · {t.entryTime} &rarr; {t.exitTime}
+                                {m.qtyTotal > 0 ? ` · Qty ${m.qtyTotal}` : ''}
+                              </div>
+                            </div>
+                            <div
+                              className={`text-right font-mono tabular-nums font-bold ${
+                                m.tradePnl >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                              }`}
+                            >
+                              <div>{formatInrSigned(m.tradePnl)}</div>
+                              <div className="text-[11px]">
+                                {m.marginRoiPct >= 0 ? '+' : ''}
+                                {m.marginRoiPct.toFixed(1)}% Cap ({t.pnlPct >= 0 ? '+' : ''}
+                                {t.pnlPct.toFixed(2)}% Spot)
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 font-mono tabular-nums bg-slate-50 dark:bg-slate-800/60 p-2 rounded border border-slate-200/80 dark:border-slate-700/80">
+                            <div>
+                              <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Entry / Exit</div>
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                ₹{t.entryPrice.toFixed(1)} &rarr; ₹{t.exitPrice.toFixed(1)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">Target %</div>
+                              <div className="font-semibold text-green-700 dark:text-emerald-400">
+                                +{m.targetMarginPct.toFixed(1)}% Cap
+                              </div>
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                (+{m.targetSpotPct.toFixed(2)}% Spot)
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[10px] font-sans text-slate-500 dark:text-slate-400">SL Risk %</div>
+                              <div className="font-semibold text-red-700 dark:text-red-400">
+                                {m.slMarginPct !== null ? `-${m.slMarginPct.toFixed(1)}% Cap` : 'VWAP SL'}
+                              </div>
+                              {m.slSpotPct !== null && (
+                                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  (-{m.slSpotPct.toFixed(2)}% Spot)
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                            {t.exitReason} · {t.pivotRef}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -768,17 +1132,16 @@ export function BacktestView({
                           <th className="py-2.5 px-3 text-right">VWAP (₹)</th>
                           <th className="py-2.5 px-3 text-right">Angle</th>
                           <th className="py-2.5 px-3">
-                            {data.strategy === 'bearish_futures' ? '15m High SL & 1:3 Target' : 'Pivot / Target'}
+                            {data.strategy === 'bearish_futures' ? '15m High SL & 1:3 Target %' : 'Pivot / Target %'}
                           </th>
                           <th className="py-2.5 px-3">Exit</th>
                           <th className="py-2.5 px-3 text-right">P&amp;L (₹ / Lot)</th>
-                          <th className="py-2.5 px-3 text-right">Spot %</th>
+                          <th className="py-2.5 px-3 text-right">Cap ROI % / Spot %</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                         {data.trades.map((t, idx) => {
-                          const tradeVal = (t.pnlValue ?? 0) * lotsPerTrade;
-                          const qtyTotal = (t.lotSize ?? 0) * lotsPerTrade;
+                          const m = computeTradeCapitalMetrics(t, lotsPerTrade);
                           return (
                             <tr key={`${t.date}-${t.symbol}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                               <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
@@ -786,9 +1149,9 @@ export function BacktestView({
                               </td>
                               <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100">
                                 <div>{t.symbol}</div>
-                                {qtyTotal > 0 && (
+                                {m.qtyTotal > 0 && (
                                   <div className="text-[10px] font-mono font-normal text-slate-400 dark:text-slate-500">
-                                    Qty {qtyTotal}
+                                    Qty {m.qtyTotal} · Cap ₹{Math.round(m.marginCapital).toLocaleString('en-IN')}
                                   </div>
                                 )}
                               </td>
@@ -807,13 +1170,21 @@ export function BacktestView({
                               </td>
                               <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400">
                                 <div>{t.pivotRef}</div>
-                                <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
                                   {data.strategy === 'bearish_futures' && t.stopLossPrice !== undefined ? (
                                     <>
-                                      SL ₹{t.stopLossPrice.toFixed(1)} · 1:3 ₹{(t.target3Price ?? t.targetPrice).toFixed(1)}
+                                      <span className="text-red-700 dark:text-red-400">
+                                        SL ₹{t.stopLossPrice.toFixed(1)} (-{m.slMarginPct?.toFixed(1) ?? '0.0'}%)
+                                      </span>
+                                      {' · '}
+                                      <span className="text-green-700 dark:text-emerald-400">
+                                        1:3 ₹{(t.target3Price ?? t.targetPrice).toFixed(1)} (+{m.targetMarginPct.toFixed(1)}%)
+                                      </span>
                                     </>
                                   ) : (
-                                    <>Tgt ₹{t.targetPrice.toFixed(1)}</>
+                                    <span className="text-green-700 dark:text-emerald-400">
+                                      Tgt ₹{t.targetPrice.toFixed(1)} (+{m.targetMarginPct.toFixed(1)}% Cap / +{m.targetSpotPct.toFixed(2)}% Spot)
+                                    </span>
                                   )}
                                 </div>
                               </td>
@@ -825,18 +1196,24 @@ export function BacktestView({
                               </td>
                               <td
                                 className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                                  tradeVal >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
+                                  m.tradePnl >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                 }`}
                               >
-                                {formatInrSigned(tradeVal)}
+                                {formatInrSigned(m.tradePnl)}
                               </td>
                               <td
-                                className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                                className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
                                   t.pnlPct >= 0 ? 'text-green-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'
                                 }`}
                               >
-                                {t.pnlPct >= 0 ? '+' : ''}
-                                {t.pnlPct.toFixed(2)}%
+                                <div>
+                                  {m.marginRoiPct >= 0 ? '+' : ''}
+                                  {m.marginRoiPct.toFixed(1)}% Cap
+                                </div>
+                                <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                                  {t.pnlPct >= 0 ? '+' : ''}
+                                  {t.pnlPct.toFixed(2)}% Spot
+                                </div>
                               </td>
                             </tr>
                           );
@@ -844,6 +1221,7 @@ export function BacktestView({
                       </tbody>
                     </table>
                   </div>
+                  </>
                 )}
               </div>
             </>
