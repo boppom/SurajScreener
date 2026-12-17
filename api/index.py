@@ -104,6 +104,13 @@ class handler(BaseHTTPRequestHandler):
                 self._send_json(200, data)
                 return
 
+            if route == "/api/index-divergence":
+                force = (query.get("force", [""])[0]).lower() == "true"
+                live_poll = (query.get("livePoll", [""])[0]).lower() == "true"
+                data = scanner.fetch_index_divergence(use_cache=not force, live_poll=live_poll)
+                self._send_json(200, data)
+                return
+
             if route.startswith("/api/intraday/"):
                 raw_symbol = unquote(route[len("/api/intraday/") :]).strip().upper()
                 if not raw_symbol:
