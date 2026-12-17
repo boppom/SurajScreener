@@ -783,3 +783,103 @@ export interface BearishFuturesResponse {
   sectorSummary: SectorSummary;
   results: BearishFuturesMatch[];
 }
+
+export type IndexColor = 'GREEN' | 'RED' | 'FLAT';
+
+export type IndexDivergenceDirection =
+  | 'NIFTY_GREEN_BN_RED'
+  | 'NIFTY_RED_BN_GREEN'
+  | 'BOTH_GREEN'
+  | 'BOTH_RED'
+  | 'FLAT';
+
+export interface IndexSpotSnapshot {
+  symbol: string;
+  name: string;
+  spotPrice: number;
+  prevClose: number;
+  open: number;
+  high: number;
+  low: number;
+  changePts: number;
+  changePct: number;
+  color: IndexColor;
+  lastTickTime: string;
+}
+
+export interface IndexTickPoint {
+  time: string;
+  hhmm: string;
+  niftyPrice: number;
+  niftyOpen: number;
+  niftyHigh: number;
+  niftyLow: number;
+  niftyChangePts: number;
+  niftyChangePct: number;
+  niftyColor: IndexColor;
+  bankNiftyPrice: number;
+  bankNiftyOpen: number;
+  bankNiftyHigh: number;
+  bankNiftyLow: number;
+  bankNiftyChangePts: number;
+  bankNiftyChangePct: number;
+  bankNiftyColor: IndexColor;
+  isDivergence: boolean;
+  divergenceDirection: IndexDivergenceDirection;
+  divergenceLabel: string;
+  spreadPct: number;
+}
+
+export interface IndexDivergenceWindow {
+  startTime: string;
+  endTime: string;
+  direction: IndexDivergenceDirection;
+  label: string;
+  tickCount: number;
+  peakSpreadPct: number;
+  peakSpreadTime: string;
+  startNifty: number;
+  endNifty: number;
+  startNiftyPct: number;
+  endNiftyPct: number;
+  startBankNifty: number;
+  endBankNifty: number;
+  startBankNiftyPct: number;
+  endBankNiftyPct: number;
+}
+
+export interface IndexDivergenceResponse {
+  sessionDate: string;
+  fetchedAt: string;
+  fetchedIso: string;
+  monitoringUntil: string;
+  durationMs: number;
+  marketStatus: 'LIVE' | 'CLOSED';
+  lastTradingDate: string;
+  lastTradingBarTime: string;
+  todayIstDate: string;
+  nifty: IndexSpotSnapshot;
+  bankNifty: IndexSpotSnapshot;
+  currentDivergence: {
+    isDivergence: boolean;
+    direction: IndexDivergenceDirection;
+    label: string;
+    spreadPct: number;
+    asOfTime: string;
+    activeWindowStart: string | null;
+  };
+  summary: {
+    totalTicks: number;
+    divergenceTicks: number;
+    divergencePctOfSession: number;
+    niftyGreenBnRedTicks: number;
+    niftyRedBnGreenTicks: number;
+    hasDivergenceToday: boolean;
+    peakSpreadPct: number;
+    peakSpreadTime: string;
+    firstTickTime: string;
+    lastTickTime: string;
+  };
+  divergenceWindows: IndexDivergenceWindow[];
+  ticks: IndexTickPoint[];
+}

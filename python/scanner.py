@@ -6347,6 +6347,376 @@ def run_journal_live_prices(config: Optional[Dict[str, Any]] = None) -> Dict[str
     }
 
 
+def _fetch_yahoo_1m_session_with_meta(
+    symbol: str,
+    use_cache: bool = True,
+    ttl_seconds: int = 10,
+) -> Tuple[List[Dict[str, Any]], Optional[float], Optional[float]]:
+    """
+    Fetch 1-minute tick bars plus official previousClose & regularMarketPrice for an index.
+    Tries 1d first for crisp today-session speed, falling back to 5d when market is closed or before open.
+    """
+    cache_key = hashlib.md5(f"idx_1m_meta|{symbol}|v1".encode()).hexdigest()
+    if use_cache:
+        cached = _read_cache(cache_key, ttl_seconds=ttl_seconds)
+        if isinstance(cached, dict) and cached.get("bars"):
+            return (
+                cached["bars"],
+                cached.get("prevClose"),
+                cached.get("regularMarketPrice"),
+            )
+
+    encoded_sym = urllib.parse.quote(symbol)
+    hosts = ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+    random.shuffle(hosts)
+
+    chosen_bars: List[Dict[str, Any]] = []
+    chosen_prev_close: Optional[float] = None
+    chosen_reg_price: Optional[float] = None
+
+    for rng in ("1d", "5d"):
+        payload = None
+        for attempt in range(2):
+            host = hosts[attempt % len(hosts)]
+            url = f"https://{host}/v8/finance/chart/{encoded_sym}?interval=1m&range={rng}"
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=7) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    break
+            except Exception:
+                time.sleep(0.15)
+                continue
+
+        if not payload:
+            continue
+
+        try:
+            res = payload["chart"]["result"][0]
+            meta = res.get("meta") or {}
+            timestamps = res.get("timestamp") or []
+            quote = res["indicators"]["quote"][0]
+            opens = quote.get("open") or []
+            highs = quote.get("high") or []
+            lows = quote.get("low") or []
+            closes = quote.get("close") or []
+        except (KeyError, IndexError, TypeError):
+            continue
+
+        parsed_bars: List[Dict[str, Any]] = []
+        for i, ts in enumerate(timestamps):
+            c = closes[i] if i < len(closes) else None
+            if c is None or not math.isfinite(c):
+                continue
+            o = opens[i] if i < len(opens) and opens[i] is not None and math.isfinite(opens[i]) else c
+            h = highs[i] if i < len(highs) and highs[i] is not None and math.isfinite(highs[i]) else c
+            l = lows[i] if i < len(lows) and lows[i] is not None and math.isfinite(lows[i]) else c
+            dt_ist = datetime.fromtimestamp(int(ts), tz=IST_TZ)
+            hhmm = dt_ist.strftime("%H:%M")
+            if hhmm < "09:15" or hhmm > "15:30":
+                continue
+            parsed_bars.append(
+                {
+                    "ts": int(ts),
+                    "date": dt_ist.strftime("%Y-%m-%d"),
+                    "hhmm": hhmm,
+                    "time": dt_ist.strftime("%Y-%m-%d %H:%M"),
+                    "open": round(float(o), 2),
+                    "high": round(float(h), 2),
+                    "low": round(float(l), 2),
+                    "close": round(float(c), 2),
+                }
+            )
+
+        if parsed_bars:
+            chosen_bars = parsed_bars
+            raw_prev = meta.get("previousClose") if rng == "1d" else None
+            if raw_prev is None and rng == "1d":
+                raw_prev = meta.get("chartPreviousClose")
+            chosen_prev_close = round(float(raw_prev), 2) if raw_prev else None
+            raw_reg = meta.get("regularMarketPrice")
+            chosen_reg_price = round(float(raw_reg), 2) if raw_reg else None
+            break
+
+    if chosen_bars:
+        _write_cache(
+            cache_key,
+            {
+                "bars": chosen_bars,
+                "prevClose": chosen_prev_close,
+                "regularMarketPrice": chosen_reg_price,
+            },
+        )
+        return chosen_bars, chosen_prev_close, chosen_reg_price
+
+    stale = _read_cache(cache_key, allow_stale=True)
+    if isinstance(stale, dict) and stale.get("bars"):
+        return stale["bars"], stale.get("prevClose"), stale.get("regularMarketPrice")
+    return [], None, None
+
+
+def _resolve_index_session_and_prev_close(
+    symbol: str,
+    bars_1m: List[Dict[str, Any]],
+    meta_prev_close: Optional[float],
+    target_date: str,
+    use_cache: bool = True,
+) -> Tuple[List[Dict[str, Any]], float]:
+    session_bars = [b for b in bars_1m if b["date"] == target_date]
+    prev_close: Optional[float] = None
+
+    prior_bars = [b for b in bars_1m if b["date"] < target_date]
+    daily_bars = fetch_yahoo_bars(symbol, "1d", "10d", use_cache=use_cache, ttl_seconds=120) or []
+    prior_daily = [b for b in daily_bars if b["date"] < target_date]
+    if prior_daily:
+        prev_close = round(float(prior_daily[-1]["close"]), 2)
+    elif meta_prev_close and meta_prev_close > 0:
+        prev_close = round(float(meta_prev_close), 2)
+    elif prior_bars:
+        prev_close = round(float(prior_bars[-1]["close"]), 2)
+    elif session_bars:
+        prev_close = round(float(session_bars[0]["open"]), 2)
+    else:
+        prev_close = 0.0
+
+    # If Yahoo daily bar matches official prevClose closely or meta_prev_close is available for today, prefer official prior_daily close
+    if meta_prev_close and meta_prev_close > 0 and not prior_daily:
+        prev_close = round(float(meta_prev_close), 2)
+
+    return session_bars, float(prev_close or 0.0)
+
+
+def _classify_divergence(nifty_pct: float, bn_pct: float) -> Tuple[bool, str, str]:
+    if nifty_pct > 0 and bn_pct < 0:
+        return True, "NIFTY_GREEN_BN_RED", "Nifty 50 Green · Bank Nifty Red"
+    if nifty_pct < 0 and bn_pct > 0:
+        return True, "NIFTY_RED_BN_GREEN", "Nifty 50 Red · Bank Nifty Green"
+    if nifty_pct > 0 and bn_pct > 0:
+        return False, "BOTH_GREEN", "Aligned Green (Both Positive)"
+    if nifty_pct < 0 and bn_pct < 0:
+        return False, "BOTH_RED", "Aligned Red (Both Negative)"
+    return False, "FLAT", "Flat / Neutral"
+
+
+def fetch_index_divergence(use_cache: bool = True, live_poll: bool = False) -> Dict[str, Any]:
+    start = time.time()
+    ttl = 8 if live_poll else 10
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_nifty = pool.submit(_fetch_yahoo_1m_session_with_meta, "^NSEI", use_cache, ttl)
+        f_bn = pool.submit(_fetch_yahoo_1m_session_with_meta, "^NSEBANK", use_cache, ttl)
+        n_bars, n_meta_prev, _ = f_nifty.result()
+        bn_bars, bn_meta_prev, _ = f_bn.result()
+
+    n_dates = {b["date"] for b in n_bars}
+    bn_dates = {b["date"] for b in bn_bars}
+    common_dates = sorted(n_dates & bn_dates)
+    all_dates = sorted(n_dates | bn_dates)
+    session_date = (
+        common_dates[-1]
+        if common_dates
+        else (all_dates[-1] if all_dates else datetime.now(IST_TZ).strftime("%Y-%m-%d"))
+    )
+
+    n_session, n_prev_close = _resolve_index_session_and_prev_close(
+        "^NSEI", n_bars, n_meta_prev, session_date, use_cache=use_cache
+    )
+    bn_session, bn_prev_close = _resolve_index_session_and_prev_close(
+        "^NSEBANK", bn_bars, bn_meta_prev, session_date, use_cache=use_cache
+    )
+
+    n_by_hhmm = {b["hhmm"]: b for b in n_session}
+    bn_by_hhmm = {b["hhmm"]: b for b in bn_session}
+    all_hhmm = sorted(set(n_by_hhmm.keys()) | set(bn_by_hhmm.keys()))
+
+    ticks: List[Dict[str, Any]] = []
+    last_n_bar: Optional[Dict[str, Any]] = None
+    last_bn_bar: Optional[Dict[str, Any]] = None
+
+    for hhmm in all_hhmm:
+        if hhmm in n_by_hhmm:
+            last_n_bar = n_by_hhmm[hhmm]
+        if hhmm in bn_by_hhmm:
+            last_bn_bar = bn_by_hhmm[hhmm]
+        if last_n_bar is None or last_bn_bar is None:
+            continue
+
+        n_spot = round(float(last_n_bar["close"]), 2)
+        bn_spot = round(float(last_bn_bar["close"]), 2)
+        n_pts = round(n_spot - n_prev_close, 2) if n_prev_close > 0 else 0.0
+        bn_pts = round(bn_spot - bn_prev_close, 2) if bn_prev_close > 0 else 0.0
+        n_pct = round((n_pts / n_prev_close) * 100.0, 3) if n_prev_close > 0 else 0.0
+        bn_pct = round((bn_pts / bn_prev_close) * 100.0, 3) if bn_prev_close > 0 else 0.0
+
+        is_div, div_dir, div_label = _classify_divergence(n_pct, bn_pct)
+        spread_pct = round(abs(n_pct - bn_pct), 3)
+
+        ticks.append(
+            {
+                "time": f"{session_date} {hhmm}",
+                "hhmm": hhmm,
+                "niftyPrice": n_spot,
+                "niftyOpen": round(float(last_n_bar["open"]), 2),
+                "niftyHigh": round(float(last_n_bar["high"]), 2),
+                "niftyLow": round(float(last_n_bar["low"]), 2),
+                "niftyChangePts": n_pts,
+                "niftyChangePct": n_pct,
+                "niftyColor": "GREEN" if n_pct > 0 else ("RED" if n_pct < 0 else "FLAT"),
+                "bankNiftyPrice": bn_spot,
+                "bankNiftyOpen": round(float(last_bn_bar["open"]), 2),
+                "bankNiftyHigh": round(float(last_bn_bar["high"]), 2),
+                "bankNiftyLow": round(float(last_bn_bar["low"]), 2),
+                "bankNiftyChangePts": bn_pts,
+                "bankNiftyChangePct": bn_pct,
+                "bankNiftyColor": "GREEN" if bn_pct > 0 else ("RED" if bn_pct < 0 else "FLAT"),
+                "isDivergence": is_div,
+                "divergenceDirection": div_dir,
+                "divergenceLabel": div_label,
+                "spreadPct": spread_pct,
+            }
+        )
+
+    # Group contiguous divergence periods
+    divergence_windows: List[Dict[str, Any]] = []
+    cur_win: Optional[Dict[str, Any]] = None
+    for t in ticks:
+        if t["isDivergence"]:
+            if cur_win is None or cur_win["direction"] != t["divergenceDirection"]:
+                if cur_win is not None:
+                    divergence_windows.append(cur_win)
+                cur_win = {
+                    "startTime": t["hhmm"],
+                    "endTime": t["hhmm"],
+                    "direction": t["divergenceDirection"],
+                    "label": t["divergenceLabel"],
+                    "tickCount": 1,
+                    "peakSpreadPct": t["spreadPct"],
+                    "peakSpreadTime": t["hhmm"],
+                    "startNifty": t["niftyPrice"],
+                    "endNifty": t["niftyPrice"],
+                    "startNiftyPct": t["niftyChangePct"],
+                    "endNiftyPct": t["niftyChangePct"],
+                    "startBankNifty": t["bankNiftyPrice"],
+                    "endBankNifty": t["bankNiftyPrice"],
+                    "startBankNiftyPct": t["bankNiftyChangePct"],
+                    "endBankNiftyPct": t["bankNiftyChangePct"],
+                }
+            else:
+                cur_win["endTime"] = t["hhmm"]
+                cur_win["tickCount"] += 1
+                cur_win["endNifty"] = t["niftyPrice"]
+                cur_win["endNiftyPct"] = t["niftyChangePct"]
+                cur_win["endBankNifty"] = t["bankNiftyPrice"]
+                cur_win["endBankNiftyPct"] = t["bankNiftyChangePct"]
+                if t["spreadPct"] > cur_win["peakSpreadPct"]:
+                    cur_win["peakSpreadPct"] = t["spreadPct"]
+                    cur_win["peakSpreadTime"] = t["hhmm"]
+        else:
+            if cur_win is not None:
+                divergence_windows.append(cur_win)
+                cur_win = None
+    if cur_win is not None:
+        divergence_windows.append(cur_win)
+
+    latest_tick = ticks[-1] if ticks else None
+    latest_hhmm = latest_tick["hhmm"] if latest_tick else "15:30"
+    market_info = get_market_status(
+        use_cache=True,
+        fallback_date=session_date,
+        fallback_bar_time=f"{session_date} {latest_hhmm}",
+    )
+
+    n_day_open = round(float(n_session[0]["open"]), 2) if n_session else (latest_tick["niftyPrice"] if latest_tick else 0.0)
+    n_day_high = round(max(float(b["high"]) for b in n_session), 2) if n_session else (latest_tick["niftyPrice"] if latest_tick else 0.0)
+    n_day_low = round(min(float(b["low"]) for b in n_session), 2) if n_session else (latest_tick["niftyPrice"] if latest_tick else 0.0)
+
+    bn_day_open = round(float(bn_session[0]["open"]), 2) if bn_session else (latest_tick["bankNiftyPrice"] if latest_tick else 0.0)
+    bn_day_high = round(max(float(b["high"]) for b in bn_session), 2) if bn_session else (latest_tick["bankNiftyPrice"] if latest_tick else 0.0)
+    bn_day_low = round(min(float(b["low"]) for b in bn_session), 2) if bn_session else (latest_tick["bankNiftyPrice"] if latest_tick else 0.0)
+
+    div_ticks = [t for t in ticks if t["isDivergence"]]
+    n_green_bn_red_ticks = sum(1 for t in div_ticks if t["divergenceDirection"] == "NIFTY_GREEN_BN_RED")
+    n_red_bn_green_ticks = sum(1 for t in div_ticks if t["divergenceDirection"] == "NIFTY_RED_BN_GREEN")
+    peak_tick = max(div_ticks, key=lambda t: t["spreadPct"]) if div_ticks else (max(ticks, key=lambda t: t["spreadPct"]) if ticks else None)
+
+    current_div_state = (
+        {
+            "isDivergence": latest_tick["isDivergence"],
+            "direction": latest_tick["divergenceDirection"],
+            "label": latest_tick["divergenceLabel"],
+            "spreadPct": latest_tick["spreadPct"],
+            "asOfTime": latest_tick["hhmm"],
+            "activeWindowStart": (
+                divergence_windows[-1]["startTime"]
+                if latest_tick["isDivergence"] and divergence_windows
+                else None
+            ),
+        }
+        if latest_tick
+        else {
+            "isDivergence": False,
+            "direction": "FLAT",
+            "label": "No Intraday Ticks Yet",
+            "spreadPct": 0.0,
+            "asOfTime": "--:--",
+            "activeWindowStart": None,
+        }
+    )
+
+    return {
+        "sessionDate": session_date,
+        "fetchedAt": datetime.now(IST_TZ).strftime("%H:%M:%S IST"),
+        "fetchedIso": datetime.now(timezone.utc).isoformat(),
+        "monitoringUntil": "15:30 IST",
+        "durationMs": int((time.time() - start) * 1000),
+        **market_info,
+        "nifty": {
+            "symbol": "^NSEI",
+            "name": "Nifty 50",
+            "spotPrice": latest_tick["niftyPrice"] if latest_tick else 0.0,
+            "prevClose": n_prev_close,
+            "open": n_day_open,
+            "high": n_day_high,
+            "low": n_day_low,
+            "changePts": latest_tick["niftyChangePts"] if latest_tick else 0.0,
+            "changePct": latest_tick["niftyChangePct"] if latest_tick else 0.0,
+            "color": latest_tick["niftyColor"] if latest_tick else "FLAT",
+            "lastTickTime": latest_hhmm,
+        },
+        "bankNifty": {
+            "symbol": "^NSEBANK",
+            "name": "Bank Nifty",
+            "spotPrice": latest_tick["bankNiftyPrice"] if latest_tick else 0.0,
+            "prevClose": bn_prev_close,
+            "open": bn_day_open,
+            "high": bn_day_high,
+            "low": bn_day_low,
+            "changePts": latest_tick["bankNiftyChangePts"] if latest_tick else 0.0,
+            "changePct": latest_tick["bankNiftyChangePct"] if latest_tick else 0.0,
+            "color": latest_tick["bankNiftyColor"] if latest_tick else "FLAT",
+            "lastTickTime": latest_hhmm,
+        },
+        "currentDivergence": current_div_state,
+        "summary": {
+            "totalTicks": len(ticks),
+            "divergenceTicks": len(div_ticks),
+            "divergencePctOfSession": round((len(div_ticks) / len(ticks)) * 100.0, 1) if ticks else 0.0,
+            "niftyGreenBnRedTicks": n_green_bn_red_ticks,
+            "niftyRedBnGreenTicks": n_red_bn_green_ticks,
+            "hasDivergenceToday": len(div_ticks) > 0,
+            "peakSpreadPct": peak_tick["spreadPct"] if peak_tick else 0.0,
+            "peakSpreadTime": peak_tick["hhmm"] if peak_tick else "--:--",
+            "firstTickTime": ticks[0]["hhmm"] if ticks else "--:--",
+            "lastTickTime": latest_hhmm,
+        },
+        "divergenceWindows": divergence_windows,
+        "ticks": ticks,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run NSE Futures 1-hour multi-timeframe scanner.")
     parser.add_argument("--config", type=str, help="JSON config string", default=None)
@@ -6356,6 +6726,7 @@ def main() -> None:
     parser.add_argument("--entry-alerts", action="store_true", help="Evaluate entry alerts for matched symbols")
     parser.add_argument("--journal-prices", action="store_true", help="Fetch live option LTPs for open journal entries")
     parser.add_argument("--sectors", action="store_true", help="Fetch Top 3 Gainer & Loser NSE sectoral indices")
+    parser.add_argument("--index-divergence", action="store_true", help="Fetch today's Nifty 50 vs Bank Nifty 1m tick-by-tick divergence monitor")
     parser.add_argument("--swing", action="store_true", help="Run All-NSE Non-F&O ATH/52W High + Keltner(50,5) swing scanner")
     parser.add_argument("--bearish-futures", action="store_true", help="Run Bearish Futures EMA(4)<EMA(7) + Spot Low Breakdown ATM PE scanner")
     parser.add_argument("--mode", type=str, help="bullish or bearish", default="bullish")
@@ -6370,6 +6741,12 @@ def main() -> None:
             "sectorSummary": fetch_sector_rankings("latest", use_cache=not args.force),
             **market_info,
         }
+        sys.stdout.write(json.dumps(output))
+        sys.stdout.flush()
+        return
+
+    if args.index_divergence:
+        output = fetch_index_divergence(use_cache=not args.force, live_poll=bool(args.live_poll))
         sys.stdout.write(json.dumps(output))
         sys.stdout.flush()
         return

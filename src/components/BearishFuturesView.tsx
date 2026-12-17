@@ -15,8 +15,10 @@ import type {
   BearishFuturesMatch,
   BearishFuturesResponse,
   BearishFuturesUniverseId,
+  IndexDivergenceResponse,
 } from '../types/scanner';
 import { CopySymbolButton } from './CopySymbolButton';
+import { IndexDivergenceMiniCards } from './IndexDivergenceMiniCards';
 import { SectorPanel } from './SectorPanel';
 import { getPercentHeatmapClasses } from '../utils/heatmap';
 import { isBearishCrossCurrent } from '../utils/soundAlerts';
@@ -24,6 +26,8 @@ import { isBearishCrossCurrent } from '../utils/soundAlerts';
 interface BearishFuturesViewProps {
   externalScanTick?: number;
   initialData?: BearishFuturesResponse | null;
+  indexDivergence?: IndexDivergenceResponse | null;
+  onOpenDivergence?: () => void;
   onDataLoaded?: (data: BearishFuturesResponse) => void;
   onLoadingChange?: (loading: boolean) => void;
   onInspectAtmPe: (symbol: string) => void;
@@ -101,6 +105,8 @@ function formatBfTriggerBadge(
 export function BearishFuturesView({
   externalScanTick = 0,
   initialData = null,
+  indexDivergence = null,
+  onOpenDivergence,
   onDataLoaded,
   onLoadingChange,
   onInspectAtmPe,
@@ -450,6 +456,13 @@ export function BearishFuturesView({
       </aside>
 
       <section className="space-y-5 min-w-0">
+        {indexDivergence && (
+          <IndexDivergenceMiniCards
+            data={indexDivergence}
+            onOpenFullView={() => onOpenDivergence?.()}
+          />
+        )}
+
         {error && (
           <div className="border border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-300 rounded-lg px-4 py-3 text-sm shadow-sm">
             {error}

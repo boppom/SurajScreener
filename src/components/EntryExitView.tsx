@@ -17,6 +17,7 @@ import type {
   BearishFuturesResponse,
   BearishFuturesSpotPlan,
   EntryAlertsBatchResponse,
+  IndexDivergenceResponse,
   IntradaySetupResponse,
   JournalPrefill,
   OptionChartKey,
@@ -42,6 +43,7 @@ import {
 } from '../utils/soundAlerts';
 import type { AlertPopupItem } from './AlertNotificationPopup';
 import { CopySymbolButton } from './CopySymbolButton';
+import { IndexDivergenceMiniCards } from './IndexDivergenceMiniCards';
 import { IntradayVwapChart } from './IntradayVwapChart';
 
 type EntryStrategyTab = 'fno_scanner' | 'bearish_futures' | 'swing_screener';
@@ -132,6 +134,8 @@ interface EntryExitViewProps {
   preferredMode?: ScanMode | null;
   preferredSignalSlot?: string | null;
   isMarketLive?: boolean;
+  indexDivergence?: IndexDivergenceResponse | null;
+  onOpenDivergence?: () => void;
   audioAlertsEnabled?: boolean;
   onToggleAudioAlerts?: () => void;
   onSelectSymbol: (symbol: string) => void;
@@ -171,6 +175,8 @@ export function EntryExitView({
   preferredMode = null,
   preferredSignalSlot = null,
   isMarketLive,
+  indexDivergence = null,
+  onOpenDivergence,
   audioAlertsEnabled = true,
   onToggleAudioAlerts,
   onSelectSymbol,
@@ -1645,6 +1651,14 @@ export function EntryExitView({
           </form>
         )}
       </div>
+
+      {/* NIFTY 50 vs BANK NIFTY SMALL CARD VIEW */}
+      {indexDivergence && (
+        <IndexDivergenceMiniCards
+          data={indexDivergence}
+          onOpenFullView={() => onOpenDivergence?.()}
+        />
+      )}
 
       {/* TOP 3 SECTOR GAINERS (ALWAYS PINNED AT TOP OF ENTRY & EXIT) */}
       {activeSectorSummary && activeSectorSummary.topGainers.length > 0 && (

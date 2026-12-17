@@ -164,6 +164,47 @@ async function startServer() {
     }
   });
 
+  let indexDivCache: { ts: number; data: unknown } | null = null;
+  let indexDivInFlight: Promise<unknown> | null = null;
+
+  app.get('/api/index-divergence', async (req: Request, res: Response) => {
+    try {
+      const force = req.query.force === 'true';
+      const livePoll = req.query.livePoll === 'true';
+      if (!force && indexDivCache && Date.now() - indexDivCache.ts < 8000) {
+        res.json(indexDivCache.data);
+        return;
+      }
+      if (!force && indexDivInFlight) {
+        const data = await indexDivInFlight;
+        res.json(data);
+        return;
+      }
+      const args = ['--index-divergence'];
+      if (force) {
+        args.push('--force');
+      } else if (livePoll) {
+        args.push('--live-poll');
+      }
+      const promise = runPythonCommand(args);
+      if (!force) {
+        indexDivInFlight = promise;
+      }
+      try {
+        const result = await promise;
+        indexDivCache = { ts: Date.now(), data: result };
+        res.json(result);
+      } finally {
+        if (!force) {
+          indexDivInFlight = null;
+        }
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Index divergence fetch failed';
+      res.status(500).json({ error: message });
+    }
+  });
+
   app.post('/api/scan', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as ScanRequestBody;

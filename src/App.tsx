@@ -29,6 +29,8 @@ import { BacktestView } from './components/BacktestView';
 import { BearishFuturesView } from './components/BearishFuturesView';
 import { CopySymbolButton } from './components/CopySymbolButton';
 import { EntryExitView } from './components/EntryExitView';
+import { IndexDivergenceMiniCards } from './components/IndexDivergenceMiniCards';
+import { IndexDivergenceView } from './components/IndexDivergenceView';
 import { OptionJournalView } from './components/OptionJournalView';
 import { PythonExportView } from './components/PythonExportView';
 import { SectorPanel } from './components/SectorPanel';
@@ -52,6 +54,7 @@ import type {
   BearishFuturesResponse,
   CandleSlot,
   EntryAlertsBatchResponse,
+  IndexDivergenceResponse,
   JournalPrefill,
   OptionChartKey,
   RuleMeta,
@@ -63,7 +66,7 @@ import type {
   UniverseId,
 } from './types/scanner';
 
-type ActiveTab = 'scanner' | 'entry_exit' | 'swing' | 'bearish_futures' | 'backtest' | 'journal' | 'rules' | 'python';
+type ActiveTab = 'scanner' | 'entry_exit' | 'divergence' | 'swing' | 'bearish_futures' | 'backtest' | 'journal' | 'rules' | 'python';
 type SortKey = 'sectorConf' | 'symbol' | 'changePct' | 'dailyRsi' | 'hourlyRsi' | 'lastPrice';
 
 const NSE_HOURLY_SLOTS: CandleSlot[] = [
@@ -285,6 +288,9 @@ export default function App() {
   const [bearishFuturesLoading, setBearishFuturesLoading] = useState<boolean>(false);
   const [bearishFuturesScanTick, setBearishFuturesScanTick] = useState<number>(0);
   const [bearishFuturesData, setBearishFuturesData] = useState<BearishFuturesResponse | null>(null);
+  const [indexDivergenceData, setIndexDivergenceData] = useState<IndexDivergenceResponse | null>(null);
+  const [indexDivergenceLoading, setIndexDivergenceLoading] = useState<boolean>(false);
+  const [indexDivergenceError, setIndexDivergenceError] = useState<string | null>(null);
   const [backtestStrategy, setBacktestStrategy] = useState<BacktestStrategy>('fno_scanner');
   const [backtestSyncTick, setBacktestSyncTick] = useState<number>(0);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -323,6 +329,7 @@ export default function App() {
     scanData?.marketStatus ??
     bearishFuturesData?.marketStatus ??
     swingData?.marketStatus ??
+    indexDivergenceData?.marketStatus ??
     backendMarketStatus;
   const isMarketLive = isLiveNseSession(resolvedBackendMarketStatus);
   const isMarketClosed = !isMarketLive;
@@ -1035,6 +1042,69 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [bearishFuturesData, isMarketLive, notifyBearishFuturesReadyOnce]);
 
+  const fetchIndexDivergence = useCallback(
+    async (force = false, livePoll = false) => {
+      if (!livePoll) setIndexDivergenceLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (force) params.set('force', 'true');
+        if (livePoll) params.set('livePoll', 'true');
+        const qs = params.toString();
+        const res = await fetch(`/api/index-divergence${qs ? `?${qs}` : ''}`);
+        const payload = (await res.json()) as IndexDivergenceResponse & { error?: string };
+        if (!res.ok) {
+          throw new Error(payload.error || 'Failed to load Nifty vs Bank Nifty ticks');
+        }
+        setIndexDivergenceData(payload);
+        setIndexDivergenceError(null);
+        if (payload.marketStatus) {
+          setBackendMarketStatus(payload.marketStatus);
+        }
+
+        const curDiv = payload.currentDivergence;
+        if (isLiveNseSession(payload.marketStatus) && curDiv?.isDivergence) {
+          const epStart = curDiv.activeWindowStart || curDiv.asOfTime || 'live';
+          const divAlertKey = `index-div:${payload.sessionDate}:${curDiv.direction}:${epStart}`;
+          if (!hasAlertBeenReceived(divAlertKey)) {
+            markAlertsReceived([divAlertKey]);
+            if (audioEnabledRef.current) {
+              playOptionVwapTouchChime();
+            }
+            const niftyStr = `Nifty 50 ${payload.nifty.spotPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${payload.nifty.changePct >= 0 ? '+' : ''}${payload.nifty.changePct.toFixed(2)}%)`;
+            const bnStr = `Bank Nifty ${payload.bankNifty.spotPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${payload.bankNifty.changePct >= 0 ? '+' : ''}${payload.bankNifty.changePct.toFixed(2)}%)`;
+            pushAlertPopup({
+              title: `Index Divergence: ${curDiv.label}`,
+              sourceLabel: `Nifty vs Bank Nifty · Since ${epStart} IST`,
+              detail: `${niftyStr} vs ${bnStr} · Spread ${curDiv.spreadPct.toFixed(2)}% (monitored till 15:30 IST).`,
+              time: `${curDiv.asOfTime} IST`,
+              tone: curDiv.direction === 'NIFTY_RED_BN_GREEN' ? 'bearish' : 'bullish',
+              actionLabel: 'Open Card View',
+              onAction: () => setActiveTab('divergence'),
+              onReplaySound: () => {
+                unlockAudioContext();
+                playOptionVwapTouchChime();
+              },
+            });
+            sendDesktopAlertNotification(
+              `Nifty vs Bank Nifty Divergence (${curDiv.asOfTime} IST)`,
+              `${curDiv.label} · ${niftyStr} | ${bnStr}`,
+              divAlertKey
+            );
+          }
+        }
+      } catch (err) {
+        if (!livePoll) {
+          setIndexDivergenceError(
+            err instanceof Error ? err.message : 'Unable to fetch Nifty vs Bank Nifty ticks'
+          );
+        }
+      } finally {
+        if (!livePoll) setIndexDivergenceLoading(false);
+      }
+    },
+    [pushAlertPopup]
+  );
+
   useEffect(() => {
     void fetch('/api/sectors')
       .then((r) => (r.ok ? r.json() : null))
@@ -1044,9 +1114,18 @@ export default function App() {
         }
       })
       .catch(() => {});
+    void fetchIndexDivergence(false, false);
     void executeScan({ candleSlot: istContext.currentSlot, autoSyncClosedSlot: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (!isMarketLive) return;
+    const timer = window.setInterval(() => {
+      void fetchIndexDivergence(false, true);
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [isMarketLive, fetchIndexDivergence]);
 
   useEffect(() => {
     const clock = window.setInterval(() => {
@@ -1269,6 +1348,8 @@ export default function App() {
         return 'F&O Scanner';
       case 'entry_exit':
         return 'Entry & Exit';
+      case 'divergence':
+        return 'Nifty vs Bank Nifty';
       case 'bearish_futures':
         return 'Bearish Futures';
       case 'swing':
@@ -1322,6 +1403,7 @@ export default function App() {
               [
                 ['scanner', 'F&O Scanner'],
                 ['entry_exit', 'Entry & Exit'],
+                ['divergence', 'Nifty vs BN'],
                 ['swing', 'Swing Screener'],
                 ['bearish_futures', 'Bearish Futures'],
                 ['backtest', 'Backtest'],
@@ -1334,13 +1416,23 @@ export default function App() {
                 key={tabId}
                 type="button"
                 onClick={() => switchTab(tabId)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
+                className={`py-1 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 border-b-2 cursor-pointer ${
                   activeTab === tabId
                     ? 'border-slate-900 dark:border-blue-400 text-slate-900 dark:text-slate-100'
                     : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
-                {label}
+                <span>{label}</span>
+                {tabId === 'divergence' && indexDivergenceData?.currentDivergence?.isDivergence && (
+                  <span
+                    title={indexDivergenceData.currentDivergence.label}
+                    className={`w-2 h-2 rounded-full ${
+                      indexDivergenceData.currentDivergence.direction === 'NIFTY_GREEN_BN_RED'
+                        ? 'bg-amber-500'
+                        : 'bg-red-500'
+                    }`}
+                  />
+                )}
               </button>
             ))}
           </nav>
@@ -1408,6 +1500,17 @@ export default function App() {
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span className="sm:hidden">{bearishFuturesLoading ? '...' : 'Scan'}</span>
                 <span className="hidden sm:inline">{bearishFuturesLoading ? 'Scanning...' : 'Scan Bearish'}</span>
+              </button>
+            ) : activeTab === 'divergence' ? (
+              <button
+                type="button"
+                onClick={() => void fetchIndexDivergence(true, false)}
+                disabled={indexDivergenceLoading}
+                className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 min-h-[40px] text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-xl md:rounded-md hover:bg-blue-700 dark:hover:bg-blue-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer active:scale-95"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span className="sm:hidden">{indexDivergenceLoading ? '...' : 'Ticks'}</span>
+                <span className="hidden sm:inline">{indexDivergenceLoading ? 'Updating...' : 'Refresh Ticks'}</span>
               </button>
             ) : (
               <button
@@ -1666,6 +1769,12 @@ export default function App() {
             </aside>
 
             <section className="space-y-5 min-w-0">
+              <IndexDivergenceMiniCards
+                data={indexDivergenceData}
+                loading={indexDivergenceLoading}
+                onOpenFullView={() => switchTab('divergence')}
+              />
+
               {/* Strategy Slot Sub-Navigation Bar */}
               <div className="border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-slate-900 rounded-2xl md:rounded-lg shadow-sm p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2241,6 +2350,8 @@ export default function App() {
             preferredMode={preferredInspectMode}
             preferredSignalSlot={preferredSignalSlot}
             isMarketLive={isMarketLive}
+            indexDivergence={indexDivergenceData}
+            onOpenDivergence={() => switchTab('divergence')}
             audioAlertsEnabled={audioAlertsEnabled}
             onToggleAudioAlerts={() => {
               unlockAudioContext();
@@ -2258,6 +2369,21 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'divergence' && (
+          <IndexDivergenceView
+            data={indexDivergenceData}
+            loading={indexDivergenceLoading}
+            error={indexDivergenceError}
+            isMarketLive={isMarketLive}
+            audioAlertsEnabled={audioAlertsEnabled}
+            onToggleAudioAlerts={() => {
+              unlockAudioContext();
+              setAudioAlertsEnabled((prev) => !prev);
+            }}
+            onRefresh={(force) => void fetchIndexDivergence(Boolean(force), false)}
+          />
+        )}
+
         {activeTab === 'swing' && (
           <SwingScreenerView
             externalScanTick={swingScanTick}
@@ -2271,6 +2397,8 @@ export default function App() {
           <BearishFuturesView
             externalScanTick={bearishFuturesScanTick}
             initialData={bearishFuturesData}
+            indexDivergence={indexDivergenceData}
+            onOpenDivergence={() => switchTab('divergence')}
             onDataLoaded={(bfPayload) => {
               setBearishFuturesData(bfPayload);
               notifyBearishFuturesReadyOnce(bfPayload);
@@ -2437,6 +2565,17 @@ export default function App() {
               {(
                 [
                   {
+                    id: 'divergence' as const,
+                    label: 'Nifty vs BN',
+                    sub: indexDivergenceData?.currentDivergence?.isDivergence
+                      ? 'Divergence Active'
+                      : '1m Spot Ticks',
+                    Icon: Activity,
+                    tone: indexDivergenceData?.currentDivergence?.isDivergence
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-amber-600 dark:text-amber-400',
+                  },
+                  {
                     id: 'backtest' as const,
                     label: '1Y Backtest',
                     sub: 'F&O & Bearish ROI',
@@ -2472,7 +2611,7 @@ export default function App() {
                     key={id}
                     type="button"
                     onClick={() => switchTab(id)}
-                    className={`min-h-[72px] p-3.5 rounded-2xl border text-left transition-all active:scale-[0.98] flex flex-col justify-between cursor-pointer ${
+                    className={`${id === 'divergence' ? 'col-span-2 ' : ''}min-h-[72px] p-3.5 rounded-2xl border text-left transition-all active:scale-[0.98] flex flex-col justify-between cursor-pointer ${
                       selected
                         ? 'border-blue-600 dark:border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 shadow-xs'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -2658,15 +2797,20 @@ export default function App() {
             onClick={() => setMobileMoreOpen((prev) => !prev)}
             aria-expanded={mobileMoreOpen}
             className={`relative flex flex-col items-center justify-center min-h-[48px] rounded-xl transition-transform duration-150 active:scale-95 cursor-pointer ${
-              mobileMoreOpen || ['backtest', 'swing', 'rules', 'python'].includes(activeTab)
+              mobileMoreOpen || ['divergence', 'backtest', 'swing', 'rules', 'python'].includes(activeTab)
                 ? 'text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
             }`}
           >
-            {(mobileMoreOpen || ['backtest', 'swing', 'rules', 'python'].includes(activeTab)) && (
+            {(mobileMoreOpen || ['divergence', 'backtest', 'swing', 'rules', 'python'].includes(activeTab)) && (
               <span className="absolute top-0.5 w-6 h-[2.5px] rounded-full bg-blue-600 dark:bg-blue-400" />
             )}
-            <LayoutGrid className="w-5 h-5 stroke-[2.1]" />
+            <div className="relative">
+              <LayoutGrid className="w-5 h-5 stroke-[2.1]" />
+              {indexDivergenceData?.currentDivergence?.isDivergence && (
+                <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-red-600 ring-2 ring-white dark:ring-slate-900" />
+              )}
+            </div>
             <span className="text-[10px] font-semibold tracking-tight leading-none mt-1 whitespace-nowrap">
               Menu
             </span>
